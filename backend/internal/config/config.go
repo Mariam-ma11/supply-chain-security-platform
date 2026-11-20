@@ -19,6 +19,11 @@ type Config struct {
 	WriteTimeout      time.Duration
 	IdleTimeout       time.Duration
 	ShutdownTimeout   time.Duration
+	DatabaseURL       string
+	DBMaxOpenConns    int
+	DBMaxIdleConns    int
+	DBConnMaxLifetime time.Duration
+	DBConnectTimeout  time.Duration
 }
 
 func Load() (Config, error) {
@@ -86,6 +91,35 @@ validEnv:
 		return cfg, err
 	}
 	if cfg.ShutdownTimeout, err = parseDuration("HTTP_SHUTDOWN_TIMEOUT", "10s"); err != nil {
+		return cfg, err
+	}
+	// DB config is optional in development/test to preserve M1.1 standalone APIs.
+	// It is required when running the production service.
+	cfg.DatabaseURL = strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	if cfg.Environment == "production" && cfg.DatabaseURL == "" {
+		return cfg, fmt.Errorf("DATABASE_URL is required in production")
+	}
+	positiveInt := func(key string, fallback int) (int, error) {
+		value := env(key, strconv.Itoa(fallback))
+		n, e := strconv.Atoi(value)
+		if e != nil || n < 1 || n > 500 {
+			return 0, fmt.Errorf("%s must be between 1 and 500", key)
+		}
+		return n, nil
+	}
+	if cfg.DBMaxOpenConns, err = positiveInt("DB_MAX_OPEN_CONNS", 15); err != nil {
+		return cfg, err
+	}
+	if cfg.DBMaxIdleConns, err = positiveInt("DB_MAX_IDLE_CONNS", 5); err != nil {
+		return cfg, err
+	}
+	if cfg.DBMaxIdleConns > cfg.DBMaxOpenConns {
+		return cfg, fmt.Errorf("DB_MAX_IDLE_CONNS cannot exceed DB_MAX_OPEN_CONNS")
+	}
+	if cfg.DBConnMaxLifetime, err = parseDuration("DB_CONN_MAX_LIFETIME", "30m"); err != nil {
+		return cfg, err
+	}
+	if cfg.DBConnectTimeout, err = parseDuration("DB_CONNECT_TIMEOUT", "5s"); err != nil {
 		return cfg, err
 	}
 	return cfg, nil
