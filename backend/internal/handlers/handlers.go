@@ -10,20 +10,28 @@ import (
 	"net/http"
 	"strings"
 
+	"context"
 	"github.com/gin-gonic/gin"
 	"scanova/backend/internal/api"
+	"scanova/backend/internal/orchestrator"
 	"scanova/backend/internal/store"
 	"scanova/backend/internal/validation"
 	"scanova/backend/pkg/scannercontract"
 )
 
-type Handler struct {
-	Repo    store.Repository
-	OwnerID string
+type Scheduler interface {
+	Schedule(context.Context, string, string) (int, error)
 }
 
-func New(repo store.Repository, ownerID string) *Handler {
-	return &Handler{Repo: repo, OwnerID: ownerID}
+type Handler struct {
+	Repo      store.Repository
+	OwnerID   string
+	Scheduler Scheduler
+}
+
+func New(repo store.Repository, ownerID string) *Handler { return NewWithScheduler(repo, ownerID, nil) }
+func NewWithScheduler(repo store.Repository, ownerID string, scheduler Scheduler) *Handler {
+	return &Handler{Repo: repo, OwnerID: ownerID, Scheduler: scheduler}
 }
 
 func invalid(c *gin.Context, msg string) {
@@ -288,4 +296,33 @@ func (h *Handler) GetRisk(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"scan_id": id, "risk_assessment": assessment})
+}
+
+// ExecuteMockScan runs only in local development, with a prepared dev user.
+// Real scanner execution and results persistence are explicitly NOT M1.4.
+func (h *Handler) ExecuteMockScan(c *gin.Context) {
+	id, ok := scanID(c)
+	if !ok {
+		return
+	}
+	if h.Scheduler == nil {
+		api.Failure(c, http.StatusServiceUnavailable, "MOCK_DISABLED", "Mock executor is disabled")
+		return
+	}
+	count, err := h.Scheduler.Schedule(c.Request.Context(), h.OwnerID, id)
+	switch {
+	case errors.Is(err, orchestrator.ErrNotFound):
+		api.Failure(c, http.StatusNotFound, "NOT_FOUND", "Scan not found")
+	case errors.Is(err, orchestrator.ErrAlreadyScheduled):
+		api.Failure(c, http.StatusConflict, "SCAN_ALREADY_SCHEDULED", "Scan already started or finished")
+	case errors.Is(err, orchestrator.ErrQueueFull), errors.Is(err, orchestrator.ErrNotStarted):
+		api.Failure(c, http.StatusServiceUnavailable, "EXECUTOR_UNAVAILABLE", "Mock executor is unavailable; retry later")
+	case err != nil:
+		api.Failure(c, http.StatusInternalServerError, "ORCHESTRATOR_ERROR", "Could not queue mock scan")
+	default:
+		c.JSON(http.StatusAccepted, gin.H{
+			"scan_id": id, "execution_state": "queued_mock", "task_count": count,
+			"note": "Mock lifecycle only; no real security scan was performed",
+		})
+	}
 }

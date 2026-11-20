@@ -1,0 +1,179 @@
+// Package orchestrator implements M1.4's durable task orchestration foundation.
+// The default adapters are deliberately MOCK-ONLY; real scanners belong to M1.5.
+package orchestrator
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"scanova/backend/internal/models"
+	"scanova/backend/pkg/scannercontract"
+	"sync"
+	"time"
+)
+
+var (
+	ErrNotFound         = errors.New("scan not found or access denied")
+	ErrAlreadyScheduled = errors.New("scan already running or finished")
+	ErrNotPending       = errors.New("task is not pending")
+	ErrQueueFull        = errors.New("orchestrator queue is full; tasks remain pending")
+	ErrNotStarted       = errors.New("orchestrator has not started")
+)
+
+var scannerTypes = []scannercontract.ScannerType{
+	scannercontract.Dependency, scannercontract.SBOM,
+	scannercontract.Secret, scannercontract.Container,
+}
+
+// TaskStore owns all atomic state transitions. Every DB update is persisted.
+type TaskStore interface {
+	Prepare(context.Context, string, string) ([]string, error)
+	Claim(context.Context, string) (models.ScanTask, models.Scan, error)
+	Finish(context.Context, string, string, string) error
+	Recover(context.Context) ([]string, error)
+}
+
+type Config struct {
+	Workers     int
+	TaskTimeout time.Duration
+}
+
+type Engine struct {
+	store    TaskStore
+	scanners map[scannercontract.ScannerType]scannercontract.Scanner
+	cfg      Config
+	logger   *slog.Logger
+	tasks    chan string
+	mu       sync.Mutex
+	started  bool
+	ctx      context.Context
+}
+
+func New(store TaskStore, cfg Config, logger *slog.Logger, scanners map[scannercontract.ScannerType]scannercontract.Scanner) (*Engine, error) {
+	if store == nil || logger == nil || cfg.Workers < 1 || cfg.Workers > 16 || cfg.TaskTimeout <= 0 {
+		return nil, fmt.Errorf("invalid orchestrator configuration")
+	}
+	if scanners == nil {
+		scanners = make(map[scannercontract.ScannerType]scannercontract.Scanner)
+		for _, typ := range scannerTypes {
+			scanners[typ] = NewMockScanner(typ)
+		}
+	}
+	for _, typ := range scannerTypes {
+		scanner := scanners[typ]
+		if scanner == nil || scanner.Type() != typ {
+			return nil, fmt.Errorf("missing or mismatched scanner %s", typ)
+		}
+	}
+	return &Engine{store: store, scanners: scanners, cfg: cfg, logger: logger,
+		tasks: make(chan string, cfg.Workers*64)}, nil
+}
+
+// Start restores pending tasks after a previous restart. Previously running
+// tasks are marked FAILED/INTERRUPTED by the store before resuming pending tasks.
+func (e *Engine) Start(ctx context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.started {
+		return fmt.Errorf("orchestrator already started")
+	}
+	pending, err := e.store.Recover(ctx)
+	if err != nil {
+		return err
+	}
+	if len(pending) > cap(e.tasks) {
+		return fmt.Errorf("too many pending tasks (%d) for queue capacity (%d)", len(pending), cap(e.tasks))
+	}
+	e.ctx = ctx
+	e.started = true
+	for i := 0; i < e.cfg.Workers; i++ {
+		go e.worker(ctx)
+	}
+	for _, id := range pending {
+		e.tasks <- id
+	}
+	e.logger.Info("mock_orchestrator_started", "workers", e.cfg.Workers, "recovered_pending", len(pending))
+	return nil
+}
+
+// Schedule is explicitly invoked by the local development endpoint.
+// It does not fetch repositories or run untrusted source code.
+func (e *Engine) Schedule(ctx context.Context, ownerID, scanID string) (int, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.started || e.ctx.Err() != nil {
+		return 0, ErrNotStarted
+	}
+	if cap(e.tasks)-len(e.tasks) < len(scannerTypes) {
+		return 0, ErrQueueFull
+	}
+	ids, err := e.store.Prepare(ctx, ownerID, scanID)
+	if err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		e.tasks <- id
+	}
+	return len(ids), nil
+}
+
+func (e *Engine) worker(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case id := <-e.tasks:
+			if ctx.Err() != nil {
+				return
+			}
+			e.execute(ctx, id)
+		}
+	}
+}
+
+func (e *Engine) execute(ctx context.Context, taskID string) {
+	task, scan, err := e.store.Claim(ctx, taskID)
+	if err != nil {
+		if !errors.Is(err, ErrNotPending) && ctx.Err() == nil {
+			e.logger.Error("mock_task_claim_failed", "error", err)
+		}
+		return
+	}
+	typ := scannercontract.ScannerType(task.ScannerType)
+	scanner := e.scanners[typ]
+	resultStatus := "completed"
+	errorCode := ""
+	taskCtx, cancel := context.WithTimeout(ctx, e.cfg.TaskTimeout)
+	defer cancel()
+	request := scannercontract.Request{
+		ContractVersion: scannercontract.ContractVersion,
+		ScanID:          scan.ID, ProjectID: scan.ProjectID,
+		ScannerType: typ,
+		// Mock adapters neither access the filesystem nor execute external tools.
+		WorkspacePath: filepath.Join(os.TempDir(), "depscope-mock-only"),
+	}
+	result, runErr := scanner.Run(taskCtx, request)
+	switch {
+	case errors.Is(taskCtx.Err(), context.DeadlineExceeded):
+		resultStatus, errorCode = "failed", "TIMEOUT"
+	case runErr != nil:
+		resultStatus, errorCode = "failed", "SCANNER_FAILED"
+	case result.ScanID != scan.ID || result.ScannerType != typ || result.Validate() != nil:
+		resultStatus, errorCode = "failed", "INVALID_SCANNER_RESULT"
+	default:
+		resultStatus = string(result.Status)
+		if result.Status == scannercontract.Failed {
+			errorCode = "SCANNER_FAILED"
+		}
+	}
+	// Results are NOT stored in M1.4. Only task lifecycle is persisted.
+	// M1.5 will implement validated, redacted findings/SBOM persistence.
+	persistCtx, persistCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer persistCancel()
+	if err := e.store.Finish(persistCtx, taskID, resultStatus, errorCode); err != nil {
+		e.logger.Error("mock_task_finish_failed", "error", err, "task_id", taskID)
+	}
+}

@@ -153,3 +153,45 @@ M1_TEST_DATABASE_URL='postgres://scanova:scanova_dev_only@127.0.0.1:5432/scanova
 ```
 
 Requires the separate `scanova_test` DB to exist. Never run migrations or integration tests on a production database.
+
+## Phase 2 / M1.4 — Mock Scan Orchestrator (DEPSCOPE)
+
+`M1.4` adds a durable PostgreSQL scan-task lifecycle and a bounded Go worker pool.
+It intentionally does **not** scan repositories, execute OSV/Syft/Gitleaks/Trivy,
+write vulnerabilities, or compute Risk Scores. `execution_mode: "mock"` identifies
+all simulated runs to prevent confusing mock completion with a real security scan.
+
+In development mode only, with `DATABASE_URL` and `DEPSCOPE_DEV_USER_ID` set:
+
+```bash
+# On the M1.4 branch, from backend/:
+go mod tidy
+go run ./cmd/migrate up   # applies 000002_scan_execution_mode
+# Ensure PostgreSQL is running, then:
+go run ./cmd/api
+```
+
+In a separate terminal, use the **UUID of a pending scan**:
+
+```bash
+curl -i -X POST 'http://127.0.0.1:8080/api/v1/scans/SCAN_UUID/execute-mock'
+curl -s 'http://127.0.0.1:8080/api/v1/scans/SCAN_UUID/tasks'
+curl -s 'http://127.0.0.1:8080/api/v1/scans/SCAN_UUID'
+```
+
+The first request returns 202, `queued_mock`, and `task_count: 4`. Task states
+progress from `pending` to `running` to `completed` (or `failed` / `partial`),
+while PostgreSQL persists status, attempts, timestamps and sanitized error codes.
+A repeat submission after execution starts returns 409. Worker concurrency is
+controlled by `ORCH_WORKERS` (default 4) and per-task mock timeout by
+`MOCK_TASK_TIMEOUT` (default `4s`). On restart, previously running mock tasks
+are marked `INTERRUPTED`; queued pending mock tasks are resumed.
+
+**Security:** Dev-user APIs bind to localhost only. Mock scanners perform no
+repository cloning, shell execution, network access, or real scanning. Authentication,
+production workers, real scanner adapters, and findings persistence are outside
+M1.4's scope. Do **not** expose this dev server on the internet.
+
+Tests: `go test ./... && go build ./... && go vet ./...`. Optional PostgreSQL
+integration tests require a *disposable* `scanova_test` database:
+`M1_TEST_DATABASE_URL=... go test -tags=integration ./...`.
