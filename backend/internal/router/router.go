@@ -26,7 +26,7 @@ func NewWithReadiness(cfg config.Config, logger *slog.Logger, dbCheck func(conte
 }
 
 // NewWithRepository registers M1.3 CRUD only in local dev/test mode with an
-// explicitly configured user. Real authentication/authorization is M1.6.
+// explicitly configured user. M1.6 adds a local demo bearer guard, not production auth.
 func NewWithRepository(cfg config.Config, logger *slog.Logger, dbCheck func(context.Context) error, repo store.Repository) *gin.Engine {
 	return NewWithOrchestrator(cfg, logger, dbCheck, repo, nil)
 }
@@ -41,7 +41,7 @@ func NewWithOrchestrator(cfg config.Config, logger *slog.Logger, dbCheck func(co
 func NewWithScanners(cfg config.Config, logger *slog.Logger, dbCheck func(context.Context) error, repo store.Repository, mock, real *orchestrator.Engine) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
-	r.Use(middleware.RequestID(), middleware.Logging(logger), middleware.Recovery(logger), middleware.CORS(cfg.AllowedOrigins))
+	r.Use(middleware.RequestID(), middleware.Logging(logger), middleware.Recovery(logger), middleware.CORS(cfg.AllowedOrigins), middleware.SecurityHeaders())
 	r.NoRoute(api.NotFound)
 	r.NoMethod(api.MethodNotAllowed)
 	r.HandleMethodNotAllowed = true
@@ -57,22 +57,27 @@ func NewWithScanners(cfg config.Config, logger *slog.Logger, dbCheck func(contex
 	v1.GET("/ping", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"message": "pong"}) })
 	if repo != nil && (cfg.Environment == "development" || cfg.Environment == "test") && validation.UUID(cfg.DevUserID) {
 		h := handlers.NewWithScanners(repo, cfg.DevUserID, mock, real)
-		v1.POST("/projects", h.CreateProject)
-		v1.GET("/projects", h.ListProjects)
-		v1.GET("/projects/:project_id", h.GetProject)
-		v1.PATCH("/projects/:project_id", h.UpdateProject)
-		v1.POST("/projects/:project_id/scans", h.CreateScan)
-		v1.GET("/scans/:scan_id", h.GetScan)
+		protected := v1.Group("")
+		protected.Use(middleware.RateLimit(cfg.RateLimitPerMinute))
+		if cfg.DemoAPIToken != "" {
+			protected.Use(middleware.DemoBearer(cfg.DemoAPIToken))
+		}
+		protected.POST("/projects", h.CreateProject)
+		protected.GET("/projects", h.ListProjects)
+		protected.GET("/projects/:project_id", h.GetProject)
+		protected.PATCH("/projects/:project_id", h.UpdateProject)
+		protected.POST("/projects/:project_id/scans", h.CreateScan)
+		protected.GET("/scans/:scan_id", h.GetScan)
 		if mock != nil {
-			v1.POST("/scans/:scan_id/execute-mock", h.ExecuteMockScan)
+			protected.POST("/scans/:scan_id/execute-mock", h.ExecuteMockScan)
 		}
 		if real != nil {
-			v1.POST("/scans/:scan_id/execute-real", h.ExecuteRealScan)
+			protected.POST("/scans/:scan_id/execute-real", h.ExecuteRealScan)
 		}
-		v1.GET("/scans/:scan_id/tasks", h.ListScanTasks)
-		v1.GET("/scans/:scan_id/findings", h.ListFindings)
-		v1.GET("/scans/:scan_id/sbom", h.ListSBOM)
-		v1.GET("/scans/:scan_id/risk-summary", h.GetRisk)
+		protected.GET("/scans/:scan_id/tasks", h.ListScanTasks)
+		protected.GET("/scans/:scan_id/findings", h.ListFindings)
+		protected.GET("/scans/:scan_id/sbom", h.ListSBOM)
+		protected.GET("/scans/:scan_id/risk-summary", h.GetRisk)
 	}
 	return r
 }
