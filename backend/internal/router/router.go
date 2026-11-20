@@ -10,6 +10,7 @@ import (
 	"scanova/backend/internal/config"
 	"scanova/backend/internal/handlers"
 	"scanova/backend/internal/middleware"
+	"scanova/backend/internal/orchestrator"
 	"scanova/backend/internal/store"
 	"scanova/backend/internal/validation"
 )
@@ -27,6 +28,11 @@ func NewWithReadiness(cfg config.Config, logger *slog.Logger, dbCheck func(conte
 // NewWithRepository registers M1.3 CRUD only in local dev/test mode with an
 // explicitly configured user. Real authentication/authorization is M1.6.
 func NewWithRepository(cfg config.Config, logger *slog.Logger, dbCheck func(context.Context) error, repo store.Repository) *gin.Engine {
+	return NewWithOrchestrator(cfg, logger, dbCheck, repo, nil)
+}
+
+// NewWithOrchestrator only exposes mock execution in local dev/test.
+func NewWithOrchestrator(cfg config.Config, logger *slog.Logger, dbCheck func(context.Context) error, repo store.Repository, engine *orchestrator.Engine) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(middleware.RequestID(), middleware.Logging(logger), middleware.Recovery(logger), middleware.CORS(cfg.AllowedOrigins))
@@ -44,13 +50,16 @@ func NewWithRepository(cfg config.Config, logger *slog.Logger, dbCheck func(cont
 	v1 := r.Group("/api/v1")
 	v1.GET("/ping", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"message": "pong"}) })
 	if repo != nil && (cfg.Environment == "development" || cfg.Environment == "test") && validation.UUID(cfg.DevUserID) {
-		h := handlers.New(repo, cfg.DevUserID)
+		h := handlers.NewWithScheduler(repo, cfg.DevUserID, engine)
 		v1.POST("/projects", h.CreateProject)
 		v1.GET("/projects", h.ListProjects)
 		v1.GET("/projects/:project_id", h.GetProject)
 		v1.PATCH("/projects/:project_id", h.UpdateProject)
 		v1.POST("/projects/:project_id/scans", h.CreateScan)
 		v1.GET("/scans/:scan_id", h.GetScan)
+		if engine != nil {
+			v1.POST("/scans/:scan_id/execute-mock", h.ExecuteMockScan)
+		}
 		v1.GET("/scans/:scan_id/tasks", h.ListScanTasks)
 		v1.GET("/scans/:scan_id/findings", h.ListFindings)
 		v1.GET("/scans/:scan_id/sbom", h.ListSBOM)

@@ -29,15 +29,16 @@ type Project struct {
 }
 
 type Scan struct {
-	ID          string     `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	ProjectID   string     `gorm:"type:uuid;not null;index" json:"project_id"`
-	Project     Project    `gorm:"foreignKey:ProjectID" json:"-"`
-	CommitSHA   *string    `json:"commit_sha,omitempty"`
-	Status      string     `gorm:"not null" json:"status"`
-	StartedAt   *time.Time `json:"started_at,omitempty"`
-	CompletedAt *time.Time `json:"completed_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	ID            string     `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ProjectID     string     `gorm:"type:uuid;not null;index" json:"project_id"`
+	Project       Project    `gorm:"foreignKey:ProjectID" json:"-"`
+	CommitSHA     *string    `json:"commit_sha,omitempty"`
+	Status        string     `gorm:"not null" json:"status"`
+	ExecutionMode string     `gorm:"type:varchar(8);not null;default:none" json:"execution_mode"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	CompletedAt   *time.Time `json:"completed_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 type ScanTask struct {

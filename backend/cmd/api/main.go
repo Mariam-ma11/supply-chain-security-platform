@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"scanova/backend/internal/config"
 	"scanova/backend/internal/database"
+	"scanova/backend/internal/orchestrator"
 	"scanova/backend/internal/router"
 	"scanova/backend/internal/server"
 	"scanova/backend/internal/store"
@@ -47,7 +48,22 @@ func main() {
 	} else {
 		logger.Warn("dev_identity_enabled_loopback_only", "note", "not for production")
 	}
-	srv := server.New(cfg, router.NewWithRepository(cfg, logger, check, repo))
+	var engine *orchestrator.Engine
+	if connection != nil && cfg.DevUserID != "" && (cfg.Environment == "development" || cfg.Environment == "test") {
+		engine, err = orchestrator.New(orchestrator.NewPostgresStore(connection.DB), orchestrator.Config{
+			Workers: cfg.OrchWorkers, TaskTimeout: cfg.MockTaskTimeout,
+		}, logger, nil)
+		if err != nil {
+			logger.Error("orchestrator_setup_failed", "error", err)
+			os.Exit(1)
+		}
+		err = engine.Start(ctx)
+		if err != nil {
+			logger.Error("orchestrator_start_failed", "error", err)
+			os.Exit(1)
+		}
+	}
+	srv := server.New(cfg, router.NewWithOrchestrator(cfg, logger, check, repo, engine))
 	logger.Info("server_starting", "port", cfg.Port, "environment", cfg.Environment)
 	if err := server.Run(ctx, srv, cfg.ShutdownTimeout, logger); err != nil {
 		logger.Error("server_failed", "error", err)

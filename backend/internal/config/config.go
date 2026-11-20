@@ -27,6 +27,8 @@ type Config struct {
 	DBMaxIdleConns    int
 	DBConnMaxLifetime time.Duration
 	DBConnectTimeout  time.Duration
+	OrchWorkers       int
+	MockTaskTimeout   time.Duration
 }
 
 func Load() (Config, error) {
@@ -130,6 +132,15 @@ validEnv:
 		return cfg, err
 	}
 	if cfg.DBConnectTimeout, err = parseDuration("DB_CONNECT_TIMEOUT", "5s"); err != nil {
+		return cfg, err
+	}
+	if cfg.OrchWorkers, err = positiveInt("ORCH_WORKERS", 4); err != nil {
+		return cfg, err
+	}
+	if cfg.OrchWorkers > 16 {
+		return cfg, fmt.Errorf("ORCH_WORKERS must be between 1 and 16")
+	}
+	if cfg.MockTaskTimeout, err = parseDuration("MOCK_TASK_TIMEOUT", "4s"); err != nil {
 		return cfg, err
 	}
 	return cfg, nil
