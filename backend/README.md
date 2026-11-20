@@ -213,3 +213,7 @@ available and does not generate security findings.
 
 **Detailed setup, security limitations, tool versions and acceptance tests:**
 [`docs/scanner-integration/m1-5-design.md`](docs/scanner-integration/m1-5-design.md).
+
+## M1.6 security acceptance
+
+See `docs/security/m1-6-security-and-demo.md` for local bearer authentication, security checks, CI, and final demo.

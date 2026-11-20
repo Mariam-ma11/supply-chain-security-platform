@@ -23,18 +23,21 @@ type Config struct {
 	ShutdownTimeout   time.Duration
 	DatabaseURL       string
 	// DevUserID enables local-only M1.3 demo APIs, never production authentication.
-	DevUserID         string
-	DBMaxOpenConns    int
-	DBMaxIdleConns    int
-	DBConnMaxLifetime time.Duration
-	DBConnectTimeout  time.Duration
-	OrchWorkers       int
-	MockTaskTimeout   time.Duration
-	RealScanEnabled   bool
-	RealTaskTimeout   time.Duration
-	RealWorkspace     string
-	ArtifactsDir      string
-	ContainerImage    string
+	DevUserID string
+	// DemoAPIToken guards local demo CRUD endpoints; never production auth.
+	DemoAPIToken       string
+	RateLimitPerMinute int
+	DBMaxOpenConns     int
+	DBMaxIdleConns     int
+	DBConnMaxLifetime  time.Duration
+	DBConnectTimeout   time.Duration
+	OrchWorkers        int
+	MockTaskTimeout    time.Duration
+	RealScanEnabled    bool
+	RealTaskTimeout    time.Duration
+	RealWorkspace      string
+	ArtifactsDir       string
+	ContainerImage     string
 }
 
 func Load() (Config, error) {
@@ -108,6 +111,15 @@ validEnv:
 	// It is required when running the production service.
 	cfg.DatabaseURL = strings.TrimSpace(os.Getenv("DATABASE_URL"))
 	cfg.DevUserID = strings.TrimSpace(os.Getenv("DEPSCOPE_DEV_USER_ID"))
+	cfg.DemoAPIToken = os.Getenv("DEPSCOPE_DEMO_API_TOKEN")
+	if cfg.DemoAPIToken != "" {
+		if cfg.Environment == "production" {
+			return cfg, fmt.Errorf("DEPSCOPE_DEMO_API_TOKEN is local-only and forbidden in production")
+		}
+		if len(cfg.DemoAPIToken) < 32 || len(cfg.DemoAPIToken) > 4096 {
+			return cfg, fmt.Errorf("DEPSCOPE_DEMO_API_TOKEN must be 32 to 4096 bytes")
+		}
+	}
 	if cfg.DevUserID != "" && !validation.UUID(cfg.DevUserID) {
 		return cfg, fmt.Errorf("DEPSCOPE_DEV_USER_ID must be a UUID")
 	}
@@ -140,6 +152,9 @@ validEnv:
 	if cfg.DBConnectTimeout, err = parseDuration("DB_CONNECT_TIMEOUT", "5s"); err != nil {
 		return cfg, err
 	}
+	if cfg.RateLimitPerMinute, err = positiveInt("DEPSCOPE_RATE_LIMIT_PER_MINUTE", 120); err != nil {
+		return cfg, err
+	}
 	if cfg.OrchWorkers, err = positiveInt("ORCH_WORKERS", 4); err != nil {
 		return cfg, err
 	}
@@ -161,6 +176,9 @@ validEnv:
 	cfg.ArtifactsDir = strings.TrimSpace(os.Getenv("DEPSCOPE_ARTIFACT_DIR"))
 	cfg.ContainerImage = strings.TrimSpace(os.Getenv("DEPSCOPE_CONTAINER_IMAGE"))
 	if cfg.RealScanEnabled {
+		if cfg.DemoAPIToken == "" {
+			return cfg, fmt.Errorf("real scan demo requires DEPSCOPE_DEMO_API_TOKEN")
+		}
 		if cfg.Environment == "production" || cfg.DevUserID == "" {
 			return cfg, fmt.Errorf("real scanner demo requires local dev user; production disabled")
 		}
