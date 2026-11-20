@@ -133,7 +133,7 @@ func parseGitleaks(raw []byte) ([]scannercontract.Finding, error) {
 	return out, nil
 }
 
-func parseTrivy(raw []byte) ([]scannercontract.Finding, error) {
+func parseTrivyBaseM5(raw []byte) ([]scannercontract.Finding, error) {
 	var data struct {
 		Results []struct {
 			Target          string
