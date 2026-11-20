@@ -1,0 +1,34 @@
+name: DEPSCOPE M2 Dependency Quality
+on:
+  pull_request:
+    paths:
+      - 'backend/**'
+      - '.github/workflows/depscope-m2-quality.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/depscope-m2-quality.yml'
+permissions:
+  contents: read
+jobs:
+  dependency-quality:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
+      - name: Go tests and race checks
+        run: |
+          go mod tidy
+          go test ./...
+          go test -race ./internal/dependencyqa ./internal/dependencyintegration ./internal/vulnerabilityprocessing
+          go vet ./...
+          go build ./...
+      - name: Offline Python regression
+        run: python3 -m unittest discover -s scripts -p 'test_m2_5_acceptance.py' -v
