@@ -1,0 +1,10 @@
+# Private configuration
+.env
+.env.*
+!.env.example
+# Compiled binaries
+bin/
+*.exe
+*.test
+coverage.out
+.DS_Store

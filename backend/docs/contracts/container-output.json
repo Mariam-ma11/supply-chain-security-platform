@@ -1,0 +1,17 @@
+{
+  "contract_version": "1.0",
+  "scan_id": "scan_demo_001",
+  "scanner_type": "container",
+  "status": "completed",
+  "findings": [
+    {
+      "id": "finding_demo_003",
+      "title": "Example image vulnerability (illustrative)",
+      "severity": "MEDIUM",
+      "category": "vulnerability",
+      "package_name": "demo-os-package",
+      "installed_version": "1.0.0"
+    }
+  ],
+  "errors": []
+}
