@@ -67,9 +67,11 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 // Config is supplied by the operator, not the HTTP request.
 // ContainerImage is an explicit image reference approved by the operator.
 type Config struct {
-	Runner         Runner
-	ArtifactsDir   string
-	ContainerImage string
+	Runner          Runner
+	ArtifactsDir    string
+	ContainerImage  string
+	SBOMEdges       []moduleEdge
+	SBOMEdgesScanID string
 }
 type CLI struct {
 	kind scannercontract.ScannerType
@@ -120,6 +122,16 @@ func (s *CLI) Run(ctx context.Context, req scannercontract.Request) (scannercont
 		raw, runErr := s.cfg.Runner.Run(ctx, "syft", "scan", "dir:"+req.WorkspacePath, "-o", "cyclonedx-json", "--quiet")
 		if runErr != nil {
 			return result, errors.New("Syft failed")
+		}
+		if len(s.cfg.SBOMEdges) > 0 && s.cfg.SBOMEdgesScanID == req.ScanID {
+			raw, err = addSBOMDependencies(raw, s.cfg.SBOMEdges)
+			if err != nil {
+				return result, err
+			}
+		}
+		raw, err = addWorkspaceGoModDependencyGraph(raw, req.WorkspacePath)
+		if err != nil {
+			return result, err
 		}
 		result.Components, result.SBOM, err = parseAndSaveSBOM(raw, s.cfg.ArtifactsDir, req.ScanID)
 	case scannercontract.Secret:
