@@ -1,0 +1,19 @@
+# LOCAL DEVELOPMENT ONLY — never use these demo credentials in production.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: scanova
+      POSTGRES_PASSWORD: scanova_dev_only
+      POSTGRES_DB: scanova
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - scanova_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scanova -d scanova"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+volumes:
+  scanova_pgdata:
