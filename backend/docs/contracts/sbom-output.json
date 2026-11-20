@@ -1,0 +1,21 @@
+{
+  "contract_version": "1.0",
+  "scan_id": "scan_demo_001",
+  "scanner_type": "sbom",
+  "status": "completed",
+  "findings": [],
+  "errors": [],
+  "components": [
+    {
+      "name": "demo-package",
+      "version": "1.0.0",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/demo-package@1.0.0"
+    }
+  ],
+  "sbom": {
+    "format": "cyclonedx-json",
+    "version": "1.6",
+    "relative_path": "artifacts/sbom.cdx.json"
+  }
+}

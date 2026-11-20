@@ -1,0 +1,19 @@
+{
+  "contract_version": "1.0",
+  "scan_id": "scan_demo_001",
+  "scanner_type": "dependency",
+  "status": "completed",
+  "findings": [
+    {
+      "id": "finding_demo_001",
+      "title": "Example vulnerable package (illustrative)",
+      "severity": "HIGH",
+      "category": "vulnerability",
+      "package_name": "demo-package",
+      "installed_version": "1.0.0",
+      "fixed_version": "1.0.1",
+      "vulnerability_id": "DEMO-ONLY"
+    }
+  ],
+  "errors": []
+}
