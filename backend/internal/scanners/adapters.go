@@ -161,7 +161,7 @@ func (s *CLI) Run(ctx context.Context, req scannercontract.Request) (scannercont
 		if s.cfg.ContainerImage == "" {
 			return result, errors.New("container image not configured; set DEPSCOPE_CONTAINER_IMAGE")
 		}
-		raw, runErr := s.cfg.Runner.Run(ctx, "trivy", "image", "--quiet", "--format", "json", "--scanners", "vuln,misconfig", s.cfg.ContainerImage)
+		raw, runErr := s.cfg.Runner.Run(ctx, "trivy", "image", "--quiet", "--format", "json", "--scanners", "vuln,misconfig", "--image-config-scanners", "misconfig", s.cfg.ContainerImage)
 		if runErr != nil {
 			return result, errors.New("Trivy image scan failed")
 		}

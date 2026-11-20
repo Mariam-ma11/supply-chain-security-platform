@@ -61,7 +61,7 @@ func TestM15RealResultsPersistAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo := NewRealPostgresStore(tx, t.TempDir())
-	if _, err = repo.Prepare(context.Background(), "different-owner", scan.ID); !errors.Is(err, ErrNotFound) {
+	if _, err = repo.Prepare(context.Background(), "00000000-0000-4000-8000-000000000002", scan.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-owner accepted: %v", err)
 	}
 	ids, err := repo.Prepare(context.Background(), owner.ID, scan.ID)
