@@ -61,3 +61,12 @@ go test ./internal/scanners -run '^TestM4DetectionEngine' -v -count=1
 - The authenticated findings API is wired to the PostgreSQL findings reader.
 - Added a Go contract integration test for normalized results, safe JSON serialization, and temporary report cleanup.
 - Existing persistence and API tests were run. Live insertion and retrieval of a synthetic Secret finding in PostgreSQL is not proven by the contract test alone; run a database-backed test when database credentials are available.
+
+## M4 DATABASE VERIFICATION STATUS
+
+- Gitleaks integration and secret redaction tests passed.
+- Backend finding normalization and contract validation passed.
+- Existing PostgreSQL persistence and findings API code reviewed.
+- A live synthetic secret finding has not yet been verified
+  through PostgreSQL and the API.
+- This remains a verification limitation, not a completed test.
