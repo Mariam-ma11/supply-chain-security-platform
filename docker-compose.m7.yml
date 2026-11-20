@@ -1,0 +1,31 @@
+services:
+  m7-github-webhooks:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile.m7
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    user: '65532:65532'
+    ports:
+      - '127.0.0.1:8091:8091'
+    environment:
+      M7_GITHUB_REPOSITORY: ${M7_GITHUB_REPOSITORY:?Set the allowed GitHub repository}
+      M7_TRUSTED_BRANCH_REF: ${M7_TRUSTED_BRANCH_REF:?Set trusted branch ref}
+      M7_DEPSCOPE_PROJECT_ID: ${M7_DEPSCOPE_PROJECT_ID:?Set DEPSCOPE project UUID}
+      M7_BACKEND_BASE_URL: ${M7_BACKEND_BASE_URL:?Set internal DEPSCOPE API URL}
+      M7_SERVICE_TOKEN: ${M7_SERVICE_TOKEN:?Set service API token}
+      M7_WEBHOOK_SECRET: ${M7_WEBHOOK_SECRET:?Set webhook HMAC secret}
+      M7_DELIVERY_STATE_DIR: /var/lib/depscope-m7
+      M7_LISTEN_ADDR: ':8091'
+    volumes:
+      - m7-deliveries:/var/lib/depscope-m7
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8091/healthz']
+      interval: 30s
+      timeout: 3s
+      retries: 3
+volumes:
+  m7-deliveries:

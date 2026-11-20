@@ -1,0 +1,15 @@
+ARG GO_VERSION=1.25
+FROM golang:${GO_VERSION}-alpine AS build
+WORKDIR /workspace/backend
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
+COPY backend/ ./
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o /out/m7-webhooks ./cmd/m7-webhook-server
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates && addgroup -S -g 65532 depscope && adduser -S -u 65532 -G depscope depscope && mkdir -p /var/lib/depscope-m7 && chown depscope:depscope /var/lib/depscope-m7
+COPY --from=build /out/m7-webhooks /usr/local/bin/m7-webhooks
+USER 65532:65532
+WORKDIR /var/lib/depscope-m7
+EXPOSE 8091
+ENTRYPOINT ["/usr/local/bin/m7-webhooks"]
