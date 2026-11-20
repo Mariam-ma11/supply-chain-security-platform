@@ -25,19 +25,21 @@ type Config struct {
 	// DevUserID enables local-only M1.3 demo APIs, never production authentication.
 	DevUserID string
 	// DemoAPIToken guards local demo CRUD endpoints; never production auth.
-	DemoAPIToken       string
-	RateLimitPerMinute int
-	DBMaxOpenConns     int
-	DBMaxIdleConns     int
-	DBConnMaxLifetime  time.Duration
-	DBConnectTimeout   time.Duration
-	OrchWorkers        int
-	MockTaskTimeout    time.Duration
-	RealScanEnabled    bool
-	RealTaskTimeout    time.Duration
-	RealWorkspace      string
-	ArtifactsDir       string
-	ContainerImage     string
+	DemoAPIToken         string
+	RateLimitPerMinute   int
+	DBMaxOpenConns       int
+	DBMaxIdleConns       int
+	DBConnMaxLifetime    time.Duration
+	DBConnectTimeout     time.Duration
+	OrchWorkers          int
+	MockTaskTimeout      time.Duration
+	RealScanEnabled      bool
+	RealTaskTimeout      time.Duration
+	RealWorkspace        string
+	ArtifactsDir         string
+	ContainerImage       string
+	M2IntegrationEnabled bool
+	M2MetadataMode       string
 }
 
 func Load() (Config, error) {
@@ -175,6 +177,19 @@ validEnv:
 	cfg.RealWorkspace = strings.TrimSpace(os.Getenv("DEPSCOPE_SCAN_WORKSPACE"))
 	cfg.ArtifactsDir = strings.TrimSpace(os.Getenv("DEPSCOPE_ARTIFACT_DIR"))
 	cfg.ContainerImage = strings.TrimSpace(os.Getenv("DEPSCOPE_CONTAINER_IMAGE"))
+	m2Enabled := env("DEPSCOPE_M2_INTEGRATION_ENABLED", "false")
+	if m2Enabled != "true" && m2Enabled != "false" {
+		return cfg, fmt.Errorf("DEPSCOPE_M2_INTEGRATION_ENABLED must be true or false")
+	}
+	cfg.M2IntegrationEnabled = m2Enabled == "true"
+	cfg.M2MetadataMode = env("DEPSCOPE_M2_METADATA_MODE", "offline")
+	if cfg.M2MetadataMode != "offline" && cfg.M2MetadataMode != "online" {
+		return cfg, fmt.Errorf("DEPSCOPE_M2_METADATA_MODE must be offline or online")
+	}
+	if cfg.M2IntegrationEnabled && !cfg.RealScanEnabled {
+		return cfg, fmt.Errorf("M2 integration requires real scan enabled")
+	}
+
 	if cfg.RealScanEnabled {
 		if cfg.DemoAPIToken == "" {
 			return cfg, fmt.Errorf("real scan demo requires DEPSCOPE_DEMO_API_TOKEN")

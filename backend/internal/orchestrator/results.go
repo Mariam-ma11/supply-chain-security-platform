@@ -3,10 +3,12 @@ package orchestrator
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"scanova/backend/internal/vulnerabilityprocessing"
 	"strings"
 
 	"gorm.io/gorm"
@@ -68,6 +70,22 @@ func (p *PostgresStore) saveResult(tx *gorm.DB, task models.ScanTask, r scannerc
 			PackageName: pkg, InstalledVersion: installed, FixedVersion: fixed, VulnerabilityID: vuln,
 			FilePath: path, LineNumber: line, EvidenceRedacted: evidence}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&finding).Error; err != nil {
+			return err
+		}
+	}
+
+	if len(r.DependencyAnalysis) > 0 {
+		if r.ScannerType != scannercontract.Dependency || len(r.DependencyAnalysis) > 4<<20 {
+			return fmt.Errorf("invalid dependency report size or type")
+		}
+		var report vulnerabilityprocessing.Report
+		if err := json.Unmarshal(r.DependencyAnalysis, &report); err != nil || report.SchemaVersion != vulnerabilityprocessing.SchemaVersion || len(report.Findings) != len(r.Findings) {
+			return fmt.Errorf("invalid dependency report schema/count")
+		}
+		// The report and normalized findings are committed/rolled back together.
+		if err := tx.Exec(`INSERT INTO dependency_analysis_reports (scan_id,schema_version,payload)
+        VALUES (?,?,CAST(? AS JSONB)) ON CONFLICT (scan_id) DO NOTHING`,
+			task.ScanID, report.SchemaVersion, string(r.DependencyAnalysis)).Error; err != nil {
 			return err
 		}
 	}

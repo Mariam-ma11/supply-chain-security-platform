@@ -7,11 +7,13 @@ import (
 	"os/signal"
 	"scanova/backend/internal/config"
 	"scanova/backend/internal/database"
+	"scanova/backend/internal/dependencyintegration"
 	"scanova/backend/internal/orchestrator"
 	"scanova/backend/internal/router"
 	"scanova/backend/internal/scanners"
 	"scanova/backend/internal/server"
 	"scanova/backend/internal/store"
+	"scanova/backend/internal/vulnerabilityprocessing"
 	"scanova/backend/pkg/scannercontract"
 	"syscall"
 )
@@ -73,6 +75,18 @@ func main() {
 			if adapterErr != nil {
 				logger.Error("scanner_configuration_failed", "error", adapterErr)
 				os.Exit(1)
+			}
+			if kind == scannercontract.Dependency && cfg.M2IntegrationEnabled {
+				var provider vulnerabilityprocessing.Provider
+				if cfg.M2MetadataMode == "online" {
+					provider = vulnerabilityprocessing.NewOSVClient()
+				}
+				integrated, e := dependencyintegration.New(a, provider)
+				if e != nil {
+					logger.Error("m2_integration_failed", "error", e)
+					os.Exit(1)
+				}
+				a = integrated
 			}
 			adapters[kind] = a
 		}

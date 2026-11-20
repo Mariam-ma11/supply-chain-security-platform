@@ -1,6 +1,7 @@
 package scannercontract
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 )
@@ -44,6 +45,8 @@ type Result struct {
 	Components      []Component   `json:"components,omitempty"`
 	SBOM            *SBOMArtifact `json:"sbom,omitempty"`
 	Errors          []ScanError   `json:"errors"`
+	// M2.4: structured, public advisory/manifest metadata only; no secrets.
+	DependencyAnalysis json.RawMessage `json:"dependency_analysis,omitempty"`
 }
 
 func (r Result) Validate() error {
@@ -67,6 +70,11 @@ func (r Result) Validate() error {
 	for _, c := range r.Components {
 		if strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Version) == "" {
 			return errors.New("invalid component")
+		}
+	}
+	if len(r.DependencyAnalysis) > 0 {
+		if r.ScannerType != Dependency || len(r.DependencyAnalysis) > 4<<20 || !json.Valid(r.DependencyAnalysis) {
+			return errors.New("invalid dependency analysis payload")
 		}
 	}
 	if r.SBOM != nil && (r.ScannerType != SBOM || r.SBOM.Format != "cyclonedx-json" || strings.TrimSpace(r.SBOM.RelativePath) == "") {
