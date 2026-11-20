@@ -1,8 +1,8 @@
-# SCANOVA – M1.2 PostgreSQL Database Implementation
+# DEPSCOPE – Go Backend (M1.1 + M1.2 + M1.3)
 
 **Owner:** Menna (M1) · **Phase 2 / Task 2 of 6** · Go + Gin + GORM + PostgreSQL + golang-migrate
 
-This is the **M1.1 foundation plus M1.2 database layer**. It does not yet implement CRUD HTTP APIs, scan execution, scanner adapters, or auth. The existing `/health` and `/api/v1/ping` endpoints are preserved. `/ready` reflects live DB readiness.
+This package contains **M1.1 foundation, M1.2 database, and M1.3 Core REST APIs**. M1.3 adds real PostgreSQL-backed project/scan CRUD and read-only findings/SBOM/risk endpoints. Scanner execution, real authentication, and a deployed public API are **not implemented**. The existing `/health` and `/api/v1/ping` endpoints are preserved. `/ready` reflects live DB readiness.
 
 ## Prerequisites
 - Go **1.23+** and network access for first `go mod tidy`.
@@ -99,3 +99,57 @@ The rollback deletes all eight SCANOVA tables and all their data. Production rol
 
 ## Scope and security
 M1.2 includes only connection, schema and migrations. Not production-ready. Never deploy the API publicly without M1.6 auth/security, and never run down on real data. Raw secrets must never be persisted. No application scanner code has been added here.
+
+
+## M1.3 – Local Core REST API demo (DEPSCOPE)
+
+**Important:** All M1.3 CRUD routes are **disabled in production** until M1.6 authentication is implemented.
+In development, enabling `DEPSCOPE_DEV_USER_ID` binds the service to `127.0.0.1` to keep the demonstration local. Never use this temporary identity in a shared or public deployment. Existing `scanova/backend` module name and legacy database credentials were intentionally **not renamed** to preserve compatibility with the M1.1/M1.2 GitHub history and running PostgreSQL volume. The product's public name is **DEPSCOPE**.
+
+```bash
+cd backend
+# Keep the same Docker/database from M1.2, do not delete its volume.
+docker compose -f docker-compose.db.yml up -d
+export APP_ENV=development
+export DATABASE_URL='postgres://scanova:scanova_dev_only@127.0.0.1:5432/scanova?sslmode=disable'
+go run ./cmd/migrate up
+export DEPSCOPE_DEV_USER_ID="$(go run ./cmd/devseed)"
+echo "Local dev user: $DEPSCOPE_DEV_USER_ID"
+go run ./cmd/api
+```
+
+In a second terminal:
+
+```bash
+curl -i http://127.0.0.1:8080/ready
+curl -sS -X POST http://127.0.0.1:8080/api/v1/projects \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"DEPSCOPE Self Scan","repository_url":"https://github.com/Mariam-ma11/supply-chain-security-platform","default_branch":"main"}'
+curl -sS http://127.0.0.1:8080/api/v1/projects
+```
+
+Copy the actual `project.id` from the create response and replace `<PROJECT_UUID>`:
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/api/v1/projects/<PROJECT_UUID>/scans \
+  -H 'Content-Type: application/json' -d '{}'
+```
+
+M1.3 creates a real `pending` scan record but returns `execution_state: not_scheduled`; no scan workers run.
+For complete routes, request/response formats, pagination, errors and testing, see `docs/api/core-rest-api.md`.
+
+### M1.3 acceptance
+
+```bash
+go test ./...
+go build ./...
+go vet ./...
+```
+
+Optionally run database-backed integration tests on a **disposable** `scanova_test` database only:
+
+```bash
+M1_TEST_DATABASE_URL='postgres://scanova:scanova_dev_only@127.0.0.1:5432/scanova_test?sslmode=disable' go test -tags=integration ./internal/router -v
+```
+
+Requires the separate `scanova_test` DB to exist. Never run migrations or integration tests on a production database.

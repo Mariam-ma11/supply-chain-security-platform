@@ -4,14 +4,20 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"scanova/backend/internal/config"
 	"time"
 )
 
 func New(cfg config.Config, handler http.Handler) *http.Server {
+	addr := ":" + cfg.Port
+	// Development demo user bypasses real authentication: bind ONLY to loopback.
+	if cfg.DevUserID != "" && (cfg.Environment == "development" || cfg.Environment == "test") {
+		addr = net.JoinHostPort("127.0.0.1", cfg.Port)
+	}
 	return &http.Server{
-		Addr: ":" + cfg.Port, Handler: handler,
+		Addr: addr, Handler: handler,
 		ReadTimeout: cfg.ReadTimeout, ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 		WriteTimeout: cfg.WriteTimeout, IdleTimeout: cfg.IdleTimeout,
 	}

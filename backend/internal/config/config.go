@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"scanova/backend/internal/validation"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,8 @@ type Config struct {
 	IdleTimeout       time.Duration
 	ShutdownTimeout   time.Duration
 	DatabaseURL       string
+	// DevUserID enables local-only M1.3 demo APIs, never production authentication.
+	DevUserID         string
 	DBMaxOpenConns    int
 	DBMaxIdleConns    int
 	DBConnMaxLifetime time.Duration
@@ -96,6 +99,13 @@ validEnv:
 	// DB config is optional in development/test to preserve M1.1 standalone APIs.
 	// It is required when running the production service.
 	cfg.DatabaseURL = strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	cfg.DevUserID = strings.TrimSpace(os.Getenv("DEPSCOPE_DEV_USER_ID"))
+	if cfg.DevUserID != "" && !validation.UUID(cfg.DevUserID) {
+		return cfg, fmt.Errorf("DEPSCOPE_DEV_USER_ID must be a UUID")
+	}
+	if cfg.Environment == "production" && cfg.DevUserID != "" {
+		return cfg, fmt.Errorf("DEPSCOPE_DEV_USER_ID cannot be used in production")
+	}
 	if cfg.Environment == "production" && cfg.DatabaseURL == "" {
 		return cfg, fmt.Errorf("DATABASE_URL is required in production")
 	}
