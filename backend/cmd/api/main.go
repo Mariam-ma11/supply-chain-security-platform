@@ -9,6 +9,7 @@ import (
 	"scanova/backend/internal/database"
 	"scanova/backend/internal/router"
 	"scanova/backend/internal/server"
+	"scanova/backend/internal/store"
 	"syscall"
 )
 
@@ -33,7 +34,20 @@ func main() {
 	} else {
 		logger.Warn("database_not_configured", "note", "development mode; /ready will report 503")
 	}
-	srv := server.New(cfg, router.NewWithReadiness(cfg, logger, connection.Check))
+	var check func(context.Context) error
+	var repo store.Repository
+	if connection != nil {
+		check = connection.Check
+		repo = store.NewPostgres(connection.DB)
+	}
+	if cfg.Environment == "production" {
+		logger.Warn("api_crud_disabled_until_m1_6_authentication")
+	} else if cfg.DevUserID == "" {
+		logger.Warn("api_crud_disabled", "hint", "run devseed and set DEPSCOPE_DEV_USER_ID")
+	} else {
+		logger.Warn("dev_identity_enabled_loopback_only", "note", "not for production")
+	}
+	srv := server.New(cfg, router.NewWithRepository(cfg, logger, check, repo))
 	logger.Info("server_starting", "port", cfg.Port, "environment", cfg.Environment)
 	if err := server.Run(ctx, srv, cfg.ShutdownTimeout, logger); err != nil {
 		logger.Error("server_failed", "error", err)
