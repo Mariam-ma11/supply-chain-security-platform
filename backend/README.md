@@ -195,3 +195,21 @@ M1.4's scope. Do **not** expose this dev server on the internet.
 Tests: `go test ./... && go build ./... && go vet ./...`. Optional PostgreSQL
 integration tests require a *disposable* `scanova_test` database:
 `M1_TEST_DATABASE_URL=... go test -tags=integration ./...`.
+
+## M1.5 — Real Scanner Integration (LOCAL DEVELOPMENT ONLY)
+
+The experimental real-execution path is **disabled by default**. It accepts
+no arbitrary repository URL/path at runtime; it scans only a fixed, trusted
+local checkout configured by the operator. Four Go CLI adapters wrap
+OSV-Scanner, Syft, Gitleaks and Trivy. Validated real results are written to
+PostgreSQL and private CycloneDX artifacts are stored outside the source tree.
+
+Set `DEPSCOPE_REAL_SCAN_ENABLED=true` together with `DEPSCOPE_SCAN_WORKSPACE`,
+`DEPSCOPE_ARTIFACT_DIR` and a development user ID to enable the
+`POST /api/v1/scans/{id}/execute-real` endpoint. A `DEPSCOPE_CONTAINER_IMAGE`
+is required for Trivy image findings. A failed/missing scanner marks its task
+failed; it does not simulate a successful scan. The old mock endpoint remains
+available and does not generate security findings.
+
+**Detailed setup, security limitations, tool versions and acceptance tests:**
+[`docs/scanner-integration/m1-5-design.md`](docs/scanner-integration/m1-5-design.md).

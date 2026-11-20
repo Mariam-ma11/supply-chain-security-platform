@@ -9,8 +9,10 @@ import (
 	"scanova/backend/internal/database"
 	"scanova/backend/internal/orchestrator"
 	"scanova/backend/internal/router"
+	"scanova/backend/internal/scanners"
 	"scanova/backend/internal/server"
 	"scanova/backend/internal/store"
+	"scanova/backend/pkg/scannercontract"
 	"syscall"
 )
 
@@ -63,7 +65,29 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	srv := server.New(cfg, router.NewWithOrchestrator(cfg, logger, check, repo, engine))
+	var realEngine *orchestrator.Engine
+	if cfg.RealScanEnabled && connection != nil {
+		adapters := make(map[scannercontract.ScannerType]scannercontract.Scanner)
+		for _, kind := range []scannercontract.ScannerType{scannercontract.Dependency, scannercontract.SBOM, scannercontract.Secret, scannercontract.Container} {
+			a, adapterErr := scanners.New(kind, scanners.Config{ArtifactsDir: cfg.ArtifactsDir, ContainerImage: cfg.ContainerImage})
+			if adapterErr != nil {
+				logger.Error("scanner_configuration_failed", "error", adapterErr)
+				os.Exit(1)
+			}
+			adapters[kind] = a
+		}
+		realEngine, err = orchestrator.New(orchestrator.NewRealPostgresStore(connection.DB, cfg.ArtifactsDir),
+			orchestrator.Config{Workers: cfg.OrchWorkers, TaskTimeout: cfg.RealTaskTimeout, Mode: "real", Workspace: cfg.RealWorkspace}, logger, adapters)
+		if err != nil {
+			logger.Error("real_orchestrator_setup_failed", "error", err)
+			os.Exit(1)
+		}
+		if err = realEngine.Start(ctx); err != nil {
+			logger.Error("real_orchestrator_start_failed", "error", err)
+			os.Exit(1)
+		}
+	}
+	srv := server.New(cfg, router.NewWithScanners(cfg, logger, check, repo, engine, realEngine))
 	logger.Info("server_starting", "port", cfg.Port, "environment", cfg.Environment)
 	if err := server.Run(ctx, srv, cfg.ShutdownTimeout, logger); err != nil {
 		logger.Error("server_failed", "error", err)

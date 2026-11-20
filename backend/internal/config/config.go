@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"scanova/backend/internal/validation"
 	"strconv"
 	"strings"
@@ -29,6 +30,11 @@ type Config struct {
 	DBConnectTimeout  time.Duration
 	OrchWorkers       int
 	MockTaskTimeout   time.Duration
+	RealScanEnabled   bool
+	RealTaskTimeout   time.Duration
+	RealWorkspace     string
+	ArtifactsDir      string
+	ContainerImage    string
 }
 
 func Load() (Config, error) {
@@ -142,6 +148,34 @@ validEnv:
 	}
 	if cfg.MockTaskTimeout, err = parseDuration("MOCK_TASK_TIMEOUT", "4s"); err != nil {
 		return cfg, err
+	}
+	rawEnabled := env("DEPSCOPE_REAL_SCAN_ENABLED", "false")
+	if rawEnabled != "true" && rawEnabled != "false" {
+		return cfg, fmt.Errorf("DEPSCOPE_REAL_SCAN_ENABLED must be true or false")
+	}
+	cfg.RealScanEnabled = rawEnabled == "true"
+	if cfg.RealTaskTimeout, err = parseDuration("REAL_TASK_TIMEOUT", "180s"); err != nil {
+		return cfg, err
+	}
+	cfg.RealWorkspace = strings.TrimSpace(os.Getenv("DEPSCOPE_SCAN_WORKSPACE"))
+	cfg.ArtifactsDir = strings.TrimSpace(os.Getenv("DEPSCOPE_ARTIFACT_DIR"))
+	cfg.ContainerImage = strings.TrimSpace(os.Getenv("DEPSCOPE_CONTAINER_IMAGE"))
+	if cfg.RealScanEnabled {
+		if cfg.Environment == "production" || cfg.DevUserID == "" {
+			return cfg, fmt.Errorf("real scanner demo requires local dev user; production disabled")
+		}
+		if !filepath.IsAbs(cfg.RealWorkspace) || !filepath.IsAbs(cfg.ArtifactsDir) || cfg.RealWorkspace == "/" {
+			return cfg, fmt.Errorf("scanner workspace and artifacts root must be absolute paths")
+		}
+		absWork, _ := filepath.Abs(cfg.RealWorkspace)
+		absOutput, _ := filepath.Abs(cfg.ArtifactsDir)
+		rel, _ := filepath.Rel(absWork, absOutput)
+		if rel == "." || (!strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != "..") {
+			return cfg, fmt.Errorf("artifact root cannot be inside scan workspace")
+		}
+		if cfg.RealTaskTimeout > 15*time.Minute {
+			return cfg, fmt.Errorf("REAL_TASK_TIMEOUT must be at most 15m")
+		}
 	}
 	return cfg, nil
 }

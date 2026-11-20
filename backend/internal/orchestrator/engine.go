@@ -29,6 +29,10 @@ var scannerTypes = []scannercontract.ScannerType{
 }
 
 // TaskStore owns all atomic state transitions. Every DB update is persisted.
+type ResultStore interface {
+	FinishWithResult(context.Context, string, string, string, *scannercontract.Result) error
+}
+
 type TaskStore interface {
 	Prepare(context.Context, string, string) ([]string, error)
 	Claim(context.Context, string) (models.ScanTask, models.Scan, error)
@@ -39,22 +43,45 @@ type TaskStore interface {
 type Config struct {
 	Workers     int
 	TaskTimeout time.Duration
+	// Mode is "mock" (default) or "real". A real execution workspace must
+	// be operator-configured; never derived from an HTTP request.
+	Mode      string
+	Workspace string
 }
 
 type Engine struct {
-	store    TaskStore
-	scanners map[scannercontract.ScannerType]scannercontract.Scanner
-	cfg      Config
-	logger   *slog.Logger
-	tasks    chan string
-	mu       sync.Mutex
-	started  bool
-	ctx      context.Context
+	store     TaskStore
+	scanners  map[scannercontract.ScannerType]scannercontract.Scanner
+	cfg       Config
+	logger    *slog.Logger
+	tasks     chan string
+	mu        sync.Mutex
+	started   bool
+	mode      string
+	workspace string
+	ctx       context.Context
 }
 
 func New(store TaskStore, cfg Config, logger *slog.Logger, scanners map[scannercontract.ScannerType]scannercontract.Scanner) (*Engine, error) {
 	if store == nil || logger == nil || cfg.Workers < 1 || cfg.Workers > 16 || cfg.TaskTimeout <= 0 {
 		return nil, fmt.Errorf("invalid orchestrator configuration")
+	}
+	if cfg.Mode == "" {
+		cfg.Mode = "mock"
+	}
+	if cfg.Mode != "mock" && cfg.Mode != "real" {
+		return nil, fmt.Errorf("invalid orchestrator mode")
+	}
+	if cfg.Mode == "real" {
+		if !filepath.IsAbs(cfg.Workspace) || cfg.Workspace == "/" {
+			return nil, fmt.Errorf("real workspace must be an absolute directory")
+		}
+		if scanners == nil {
+			return nil, fmt.Errorf("real scanners are required")
+		}
+		if _, ok := store.(ResultStore); !ok {
+			return nil, fmt.Errorf("real execution requires durable result persistence")
+		}
 	}
 	if scanners == nil {
 		scanners = make(map[scannercontract.ScannerType]scannercontract.Scanner)
@@ -69,7 +96,7 @@ func New(store TaskStore, cfg Config, logger *slog.Logger, scanners map[scannerc
 		}
 	}
 	return &Engine{store: store, scanners: scanners, cfg: cfg, logger: logger,
-		tasks: make(chan string, cfg.Workers*64)}, nil
+		tasks: make(chan string, cfg.Workers*64), mode: cfg.Mode, workspace: cfg.Workspace}, nil
 }
 
 // Start restores pending tasks after a previous restart. Previously running
@@ -95,7 +122,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	for _, id := range pending {
 		e.tasks <- id
 	}
-	e.logger.Info("mock_orchestrator_started", "workers", e.cfg.Workers, "recovered_pending", len(pending))
+	e.logger.Info("orchestrator_started", "mode", e.mode, "workers", e.cfg.Workers, "recovered_pending", len(pending))
 	return nil
 }
 
@@ -138,7 +165,7 @@ func (e *Engine) execute(ctx context.Context, taskID string) {
 	task, scan, err := e.store.Claim(ctx, taskID)
 	if err != nil {
 		if !errors.Is(err, ErrNotPending) && ctx.Err() == nil {
-			e.logger.Error("mock_task_claim_failed", "error", err)
+			e.logger.Error("task_claim_failed", "error", err)
 		}
 		return
 	}
@@ -148,12 +175,16 @@ func (e *Engine) execute(ctx context.Context, taskID string) {
 	errorCode := ""
 	taskCtx, cancel := context.WithTimeout(ctx, e.cfg.TaskTimeout)
 	defer cancel()
+	workspace := filepath.Join(os.TempDir(), "depscope-mock-only")
+	if e.mode == "real" {
+		workspace = e.workspace
+	}
 	request := scannercontract.Request{
 		ContractVersion: scannercontract.ContractVersion,
 		ScanID:          scan.ID, ProjectID: scan.ProjectID,
 		ScannerType: typ,
 		// Mock adapters neither access the filesystem nor execute external tools.
-		WorkspacePath: filepath.Join(os.TempDir(), "depscope-mock-only"),
+		WorkspacePath: workspace,
 	}
 	result, runErr := scanner.Run(taskCtx, request)
 	switch {
@@ -169,10 +200,21 @@ func (e *Engine) execute(ctx context.Context, taskID string) {
 			errorCode = "SCANNER_FAILED"
 		}
 	}
-	// Results are NOT stored in M1.4. Only task lifecycle is persisted.
-	// M1.5 will implement validated, redacted findings/SBOM persistence.
-	persistCtx, persistCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	persistCtx, persistCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer persistCancel()
+	if e.mode == "real" {
+		saver := e.store.(ResultStore)
+		var payload *scannercontract.Result
+		if resultStatus == "completed" || resultStatus == "partial" {
+			payload = &result
+		}
+		if err := saver.FinishWithResult(persistCtx, taskID, resultStatus, errorCode, payload); err != nil {
+			e.logger.Error("real_result_persistence_failed", "task_id", taskID, "error", "write failed")
+			// Never report completed when findings could not be saved.
+			_ = e.store.Finish(persistCtx, taskID, "failed", "PERSISTENCE_FAILED")
+		}
+		return
+	}
 	if err := e.store.Finish(persistCtx, taskID, resultStatus, errorCode); err != nil {
 		e.logger.Error("mock_task_finish_failed", "error", err, "task_id", taskID)
 	}

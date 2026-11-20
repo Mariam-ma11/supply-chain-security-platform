@@ -5,15 +5,23 @@ import (
 	"errors"
 	"fmt"
 	"scanova/backend/internal/models"
+	"scanova/backend/pkg/scannercontract"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-type PostgresStore struct{ db *gorm.DB }
+type PostgresStore struct {
+	db           *gorm.DB
+	mode         string
+	artifactsDir string
+}
 
-func NewPostgresStore(db *gorm.DB) *PostgresStore { return &PostgresStore{db: db} }
+func NewPostgresStore(db *gorm.DB) *PostgresStore { return &PostgresStore{db: db, mode: "mock"} }
+func NewRealPostgresStore(db *gorm.DB, artifactsDir string) *PostgresStore {
+	return &PostgresStore{db: db, mode: "real", artifactsDir: artifactsDir}
+}
 
 // Prepare locks the scan, checks owner access and creates all four tasks
 // exactly once. Existing pending tasks can be enqueued again safely.
@@ -30,11 +38,11 @@ func (p *PostgresStore) Prepare(ctx context.Context, ownerID, scanID string) ([]
 		if err != nil {
 			return err
 		}
-		if scan.Status != "pending" || (scan.ExecutionMode != "none" && scan.ExecutionMode != "mock") {
+		if scan.Status != "pending" || (scan.ExecutionMode != "none" && scan.ExecutionMode != p.mode) {
 			return ErrAlreadyScheduled
 		}
 		if err := tx.Model(&models.Scan{}).Where("id = ?", scanID).
-			Update("execution_mode", "mock").Error; err != nil {
+			Update("execution_mode", p.mode).Error; err != nil {
 			return err
 		}
 		var existing []models.ScanTask
@@ -106,14 +114,36 @@ func (p *PostgresStore) Finish(ctx context.Context, taskID, status, code string)
 	if status != "completed" && status != "failed" && status != "partial" {
 		return fmt.Errorf("invalid task status")
 	}
+	return p.FinishWithResult(ctx, taskID, status, code, nil)
+}
+
+func (p *PostgresStore) FinishWithResult(ctx context.Context, taskID, status, code string, result *scannercontract.Result) error {
+	if status != "completed" && status != "failed" && status != "partial" {
+		return fmt.Errorf("invalid task status")
+	}
+	if p.mode == "real" && (status == "completed" || status == "partial") && result == nil {
+		return fmt.Errorf("missing scanner payload")
+	}
 	return p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var task models.ScanTask
+		if err := tx.Where("id = ? AND status = 'running'", taskID).First(&task).Error; err != nil {
+			return err
+		}
+		if result != nil {
+			if p.mode != "real" || result.ScanID != task.ScanID || string(result.ScannerType) != task.ScannerType || string(result.Status) != status || result.Validate() != nil {
+				return fmt.Errorf("invalid persisted scanner result")
+			}
+			if err := p.saveResult(tx, task, *result); err != nil {
+				return err
+			}
+		}
 		now := time.Now().UTC()
 		updates := map[string]any{"status": status, "finished_at": now, "updated_at": now,
 			"error_code": nil, "error_message": nil}
 		if code != "" {
 			// Only controlled codes: never persist raw scanner output/secrets.
 			updates["error_code"] = code
-			updates["error_message"] = "Mock scanner did not complete successfully"
+			updates["error_message"] = "Scanner did not complete successfully"
 		}
 		q := tx.Model(&models.ScanTask{}).Where("id = ? AND status = 'running'", taskID).Updates(updates)
 		if q.Error != nil {
@@ -121,10 +151,6 @@ func (p *PostgresStore) Finish(ctx context.Context, taskID, status, code string)
 		}
 		if q.RowsAffected == 0 {
 			return ErrNotPending
-		}
-		var task models.ScanTask
-		if err := tx.Where("id = ?", taskID).First(&task).Error; err != nil {
-			return err
 		}
 		return finalizeScan(tx, task.ScanID)
 	})
@@ -173,12 +199,12 @@ func finalizeScan(tx *gorm.DB, scanID string) error {
 }
 
 // Recover marks abandoned running jobs failed and resumes pending work. It is
-// called only in development/test mock mode, before workers are started.
+// called for each orchestrator mode in local dev/test, before workers start.
 func (p *PostgresStore) Recover(ctx context.Context) ([]string, error) {
 	pending := make([]string, 0)
 	err := p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var running []models.ScanTask
-		if err := tx.Where("status = 'running' AND scan_id IN (SELECT id FROM scans WHERE execution_mode = 'mock')").Find(&running).Error; err != nil {
+		if err := tx.Where("status = 'running' AND scan_id IN (SELECT id FROM scans WHERE execution_mode = ?)", p.mode).Find(&running).Error; err != nil {
 			return err
 		}
 		affected := make(map[string]bool)
@@ -186,7 +212,7 @@ func (p *PostgresStore) Recover(ctx context.Context) ([]string, error) {
 		for _, t := range running {
 			if err := tx.Model(&models.ScanTask{}).Where("id = ? AND status = 'running'", t.ID).
 				Updates(map[string]any{"status": "failed", "error_code": "INTERRUPTED",
-					"error_message": "Mock worker interrupted by restart", "finished_at": now, "updated_at": now}).Error; err != nil {
+					"error_message": "Worker interrupted by restart", "finished_at": now, "updated_at": now}).Error; err != nil {
 				return err
 			}
 			affected[t.ScanID] = true
@@ -197,7 +223,7 @@ func (p *PostgresStore) Recover(ctx context.Context) ([]string, error) {
 			}
 		}
 		var tasks []models.ScanTask
-		if err := tx.Where("status = 'pending' AND scan_id IN (SELECT id FROM scans WHERE execution_mode = 'mock')").Order("created_at, id").Find(&tasks).Error; err != nil {
+		if err := tx.Where("status = 'pending' AND scan_id IN (SELECT id FROM scans WHERE execution_mode = ?)", p.mode).Order("created_at, id").Find(&tasks).Error; err != nil {
 			return err
 		}
 		for _, t := range tasks {
