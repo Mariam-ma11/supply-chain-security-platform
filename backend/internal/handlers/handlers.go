@@ -24,14 +24,18 @@ type Scheduler interface {
 }
 
 type Handler struct {
-	Repo      store.Repository
-	OwnerID   string
-	Scheduler Scheduler
+	Repo          store.Repository
+	OwnerID       string
+	Scheduler     Scheduler
+	RealScheduler Scheduler
 }
 
 func New(repo store.Repository, ownerID string) *Handler { return NewWithScheduler(repo, ownerID, nil) }
 func NewWithScheduler(repo store.Repository, ownerID string, scheduler Scheduler) *Handler {
 	return &Handler{Repo: repo, OwnerID: ownerID, Scheduler: scheduler}
+}
+func NewWithScanners(repo store.Repository, ownerID string, mock, real Scheduler) *Handler {
+	return &Handler{Repo: repo, OwnerID: ownerID, Scheduler: mock, RealScheduler: real}
 }
 
 func invalid(c *gin.Context, msg string) {
@@ -324,5 +328,32 @@ func (h *Handler) ExecuteMockScan(c *gin.Context) {
 			"scan_id": id, "execution_state": "queued_mock", "task_count": count,
 			"note": "Mock lifecycle only; no real security scan was performed",
 		})
+	}
+}
+
+// ExecuteRealScan is a local-only demo endpoint enabled explicitly by the
+// operator. The scan target is fixed by DEPSCOPE_SCAN_WORKSPACE configuration.
+func (h *Handler) ExecuteRealScan(c *gin.Context) {
+	id, ok := scanID(c)
+	if !ok {
+		return
+	}
+	if h.RealScheduler == nil {
+		api.Failure(c, http.StatusServiceUnavailable, "REAL_SCANNERS_DISABLED", "Real scanner integration is disabled")
+		return
+	}
+	count, err := h.RealScheduler.Schedule(c.Request.Context(), h.OwnerID, id)
+	switch {
+	case errors.Is(err, orchestrator.ErrNotFound):
+		api.Failure(c, http.StatusNotFound, "NOT_FOUND", "Scan not found")
+	case errors.Is(err, orchestrator.ErrAlreadyScheduled):
+		api.Failure(c, http.StatusConflict, "SCAN_ALREADY_SCHEDULED", "Scan already started or finished")
+	case errors.Is(err, orchestrator.ErrQueueFull), errors.Is(err, orchestrator.ErrNotStarted):
+		api.Failure(c, http.StatusServiceUnavailable, "EXECUTOR_UNAVAILABLE", "Scanner executor unavailable")
+	case err != nil:
+		api.Failure(c, http.StatusInternalServerError, "ORCHESTRATOR_ERROR", "Could not queue real scan")
+	default:
+		c.JSON(http.StatusAccepted, gin.H{"scan_id": id, "execution_state": "queued_real", "task_count": count,
+			"note": "Scans only the preconfigured local workspace; individual tools may fail if missing"})
 	}
 }

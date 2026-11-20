@@ -1,0 +1,111 @@
+package orchestrator
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"scanova/backend/internal/models"
+	"scanova/backend/pkg/scannercontract"
+)
+
+// saveResult is called only inside the task-finalization transaction.
+// Raw stdout/stderr or secret values must never reach this method.
+func (p *PostgresStore) saveResult(tx *gorm.DB, task models.ScanTask, r scannercontract.Result) error {
+	if len(r.Findings) > 10000 || len(r.Components) > 30000 {
+		return fmt.Errorf("scanner result exceeds configured record limits")
+	}
+	for _, component := range r.Components {
+		eco := strings.TrimSpace(component.Ecosystem)
+		var ecosystem *string
+		if eco != "" {
+			ecosystem = &eco
+		}
+		var purl *string
+		if component.PURL != "" {
+			v := component.PURL
+			purl = &v
+		}
+		entry := models.Component{ScanID: task.ScanID, Name: component.Name, Version: component.Version, Ecosystem: ecosystem, PURL: purl}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&entry).Error; err != nil {
+			return err
+		}
+	}
+	for _, item := range r.Findings {
+		// ID and context are turned into a deterministic fingerprint. This
+		// prevents duplicates without trusting external IDs as database keys.
+		fpRaw := string(r.ScannerType) + "|" + item.ID + "|" + item.PackageName + "|" + item.InstalledVersion + "|" + item.FilePath
+		sum := sha256.Sum256([]byte(fpRaw))
+		fp := hex.EncodeToString(sum[:])
+		scanner := string(r.ScannerType)
+		category := item.Category
+		title := item.Title
+		var pkg, installed, fixed, vuln, path, evidence *string
+		pkg = asPtr(item.PackageName)
+		installed = asPtr(item.InstalledVersion)
+		fixed = asPtr(item.FixedVersion)
+		vuln = asPtr(item.VulnerabilityID)
+		path = asPtr(item.FilePath)
+		if r.ScannerType == scannercontract.Secret {
+			evidence = asPtr("[REDACTED]")
+		} else {
+			// EvidenceRedacted is not needed for package-based findings.
+			evidence = nil
+		}
+		var line *int
+		if item.LineNumber > 0 {
+			n := item.LineNumber
+			line = &n
+		}
+		finding := models.Finding{ScanID: task.ScanID, ScanTaskID: &task.ID, ScannerType: scanner,
+			Fingerprint: &fp, Title: title, Category: category, Severity: string(item.Severity),
+			PackageName: pkg, InstalledVersion: installed, FixedVersion: fixed, VulnerabilityID: vuln,
+			FilePath: path, LineNumber: line, EvidenceRedacted: evidence}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&finding).Error; err != nil {
+			return err
+		}
+	}
+	if r.SBOM != nil {
+		if p.artifactsDir == "" {
+			return fmt.Errorf("artifact root not set")
+		}
+		rel := r.SBOM.RelativePath
+		if !filepath.IsLocal(rel) || filepath.Base(rel) != "bom.cdx.json" || filepath.Base(filepath.Dir(rel)) != task.ScanID {
+			return fmt.Errorf("invalid SBOM artifact location")
+		}
+		full := filepath.Join(p.artifactsDir, rel)
+		resolved, err := filepath.EvalSymlinks(full)
+		if err != nil || resolved != full {
+			return fmt.Errorf("SBOM path must not contain symlinks")
+		}
+		f, err := os.Open(full)
+		if err != nil {
+			return fmt.Errorf("SBOM artifact missing")
+		}
+		hasher := sha256.New()
+		n, copyErr := io.Copy(hasher, io.LimitReader(f, 16<<20+1))
+		_ = f.Close()
+		if copyErr != nil || n > (16<<20) {
+			return fmt.Errorf("SBOM artifact unreadable/oversized")
+		}
+		digest := hex.EncodeToString(hasher.Sum(nil))
+		document := models.SBOMDocument{ScanID: task.ScanID, Format: r.SBOM.Format, SpecVersion: r.SBOM.Version,
+			RelativePath: rel, SHA256: &digest}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&document).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func asPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
