@@ -1,0 +1,10 @@
+# Dockerfile-specific ignore: protect build-context secrets.
+.git
+**/.git
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/node_modules
+**/__pycache__
+**/.DS_Store

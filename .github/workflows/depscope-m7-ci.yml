@@ -1,0 +1,31 @@
+name: DEPSCOPE M7 Go CI
+on:
+  push:
+    branches: [main, 'feat/m7-*']
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  backend:
+    name: Test, vet and build Go backend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Go tests
+        run: go test ./... -count=1
+      - name: Static analysis
+        run: go vet ./...
+      - name: Build M7 webhook service
+        run: go build -trimpath -o /tmp/depscope-m7-webhook ./cmd/m7-webhook-server
+      - name: Build main API
+        run: go build -trimpath -o /tmp/depscope-api ./cmd/api
