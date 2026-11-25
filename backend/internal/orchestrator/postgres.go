@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"scanova/backend/internal/m1risk"
 	"scanova/backend/internal/models"
 	"scanova/backend/pkg/scannercontract"
 	"time"
@@ -129,6 +130,16 @@ func (p *PostgresStore) FinishWithResult(ctx context.Context, taskID, status, co
 		if err := tx.Where("id = ? AND status = 'running'", taskID).First(&task).Error; err != nil {
 			return err
 		}
+		// M1_PERSISTENCE_FIX_V1: serialize real result persistence for a scan.
+		// Dependency and SBOM may contain the same PURLs in different order.
+		// Locking before any inserts avoids cross-worker unique-index contention.
+		if p.mode == "real" {
+			var lockedScan models.Scan
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Select("id").Where("id = ?", task.ScanID).First(&lockedScan).Error; err != nil {
+				return err
+			}
+		}
 		if result != nil {
 			if p.mode != "real" || result.ScanID != task.ScanID || string(result.ScannerType) != task.ScannerType || string(result.Status) != status || result.Validate() != nil {
 				return fmt.Errorf("invalid persisted scanner result")
@@ -194,8 +205,14 @@ func finalizeScan(tx *gorm.DB, scanID string) error {
 		result = "partial"
 	}
 	now := time.Now().UTC()
-	return tx.Model(&models.Scan{}).Where("id = ?", scanID).
-		Updates(map[string]any{"status": result, "completed_at": now, "updated_at": now}).Error
+	if err := tx.Model(&models.Scan{}).Where("id = ?", scanID).
+		Updates(map[string]any{"status": result, "completed_at": now, "updated_at": now}).Error; err != nil {
+		return err
+	}
+	if scan.ExecutionMode == "real" {
+		return m1risk.Upsert(tx, scanID)
+	}
+	return nil
 }
 
 // Recover marks abandoned running jobs failed and resumes pending work. It is

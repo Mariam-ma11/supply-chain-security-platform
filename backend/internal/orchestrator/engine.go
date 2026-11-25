@@ -200,7 +200,12 @@ func (e *Engine) execute(ctx context.Context, taskID string) {
 			errorCode = "SCANNER_FAILED"
 		}
 	}
-	persistCtx, persistCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// M1_PERSISTENCE_FIX_V1: 10s was too short for serializing large DB results.
+	persistTimeout := 10 * time.Second
+	if e.mode == "real" {
+		persistTimeout = 120 * time.Second
+	}
+	persistCtx, persistCancel := context.WithTimeout(context.Background(), persistTimeout)
 	defer persistCancel()
 	if e.mode == "real" {
 		saver := e.store.(ResultStore)
@@ -209,9 +214,17 @@ func (e *Engine) execute(ctx context.Context, taskID string) {
 			payload = &result
 		}
 		if err := saver.FinishWithResult(persistCtx, taskID, resultStatus, errorCode, payload); err != nil {
-			e.logger.Error("real_result_persistence_failed", "task_id", taskID, "error", "write failed")
-			// Never report completed when findings could not be saved.
-			_ = e.store.Finish(persistCtx, taskID, "failed", "PERSISTENCE_FAILED")
+			// Report only a controlled category, never SQL values or secret evidence.
+			e.logger.Error("real_result_persistence_failed", "task_id", taskID,
+				"scanner_type", string(typ), "reason", safePersistenceReason(err))
+			// A timeout can invalidate persistCtx. Use a fresh bounded context so
+			// the task does not remain RUNNING indefinitely after an error.
+			failCtx, failCancel := context.WithTimeout(context.Background(), 20*time.Second)
+			if failErr := e.store.Finish(failCtx, taskID, "failed", "PERSISTENCE_FAILED"); failErr != nil {
+				e.logger.Error("failed_to_mark_task_failed", "task_id", taskID,
+					"reason", safePersistenceReason(failErr))
+			}
+			failCancel()
 		}
 		return
 	}
