@@ -160,6 +160,11 @@ func (s *CLI) Run(ctx context.Context, req scannercontract.Request) (scannercont
 		}
 		result.Findings, err = parseGitleaksWorkspace(raw, req.WorkspacePath)
 	case scannercontract.Container:
+		if s.cfg.ContainerImage != "" {
+			if err := m5ValidateImageReference(s.cfg.ContainerImage); err != nil {
+				return result, err
+			}
+		}
 		if s.cfg.ContainerImage == "" {
 			return result, errors.New("container image not configured; set DEPSCOPE_CONTAINER_IMAGE")
 		}
