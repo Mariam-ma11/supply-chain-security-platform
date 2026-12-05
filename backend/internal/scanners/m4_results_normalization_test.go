@@ -59,14 +59,16 @@ func TestM4NormalizationMapsMultipleFindings(t *testing.T) {
 }
 
 func TestM4NormalizationHandlesEmptyAndInvalidReports(t *testing.T) {
-	for _, raw := range [][]byte{nil, []byte(""), []byte("[]")} {
-		findings, err := parseGitleaks(raw)
-		if err != nil || len(findings) != 0 {
-			t.Fatalf("clean report should have no findings: %v, %+v", err, findings)
+	findings, err := parseGitleaks([]byte("[]"))
+	if err != nil || len(findings) != 0 {
+		t.Fatal("valid clean report must be accepted")
+	}
+
+	for _, raw := range [][]byte{nil, []byte(""), []byte("{broken-json")} {
+		if _, err := parseGitleaks(raw); err == nil {
+			t.Fatal("missing or malformed report must be rejected")
 		}
 	}
-	if _, err := parseGitleaks([]byte("{broken-json")); err == nil {
-		t.Fatal("malformed Gitleaks JSON must be rejected")
-	}
-	t.Log("PASS: empty reports accepted and malformed JSON rejected")
+
+	t.Log("PASS: valid clean report accepted; missing and malformed reports rejected")
 }
