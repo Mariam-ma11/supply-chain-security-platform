@@ -30,7 +30,16 @@ func main() {
 		ServiceToken:     required("M7_SERVICE_TOKEN"),
 		DeliveryStateDir: required("M7_DELIVERY_STATE_DIR"),
 	}
-	sink, err := githubintegration.NewHTTPScanSink(cfg)
+	var sink githubintegration.VerifiedWebhookSink
+	var err error
+	switch os.Getenv("M7_SCAN_MODE") {
+	case "real":
+		sink, err = githubintegration.NewRealScanSink(cfg, required("DEPSCOPE_SCAN_WORKSPACE"))
+	case "", "create_only":
+		sink, err = githubintegration.NewHTTPScanSink(cfg)
+	default:
+		log.Fatal("invalid M7_SCAN_MODE")
+	}
 	if err != nil {
 		log.Fatal("unsafe M7 scan trigger configuration")
 	}
@@ -52,7 +61,7 @@ func main() {
 	if addr == "" {
 		addr = "127.0.0.1:8091"
 	}
-	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go func() {

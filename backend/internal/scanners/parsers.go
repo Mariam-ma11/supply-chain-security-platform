@@ -97,40 +97,7 @@ func parseAndSaveSBOM(raw []byte, artifactRoot, scanID string) ([]scannercontrac
 }
 
 func parseGitleaks(raw []byte) ([]scannercontract.Finding, error) {
-	if strings.TrimSpace(string(raw)) == "" {
-		return []scannercontract.Finding{}, nil
-	}
-	// Explicitly exclude Match, Secret, Line, Commit message, Author and all
-	// other fields that can contain raw secrets from the output schema.
-	var input []struct {
-		RuleID      string
-		Description string
-		File        string
-		StartLine   int
-		Fingerprint string
-	}
-	if err := json.Unmarshal(raw, &input); err != nil {
-		return nil, fmt.Errorf("invalid Gitleaks JSON")
-	}
-	out := []scannercontract.Finding{}
-	for _, s := range input {
-		rule := safeText(s.RuleID, 120)
-		if rule == "" {
-			rule = "possible-secret"
-		}
-		id := s.Fingerprint
-		if id == "" {
-			id = rule + "|" + s.File + fmt.Sprint(s.StartLine)
-		}
-		finding := find(scannercontract.High, "secret", id, "Potential secret: "+rule)
-		finding.FilePath = safeText(s.File, 500)
-		if s.StartLine > 0 {
-			finding.LineNumber = s.StartLine
-		}
-		finding.EvidenceRedacted = "[REDACTED]"
-		out = append(out, finding)
-	}
-	return out, nil
+	return parseGitleaksWorkspace(raw, "")
 }
 
 func parseTrivyBaseM5(raw []byte) ([]scannercontract.Finding, error) {

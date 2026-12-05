@@ -1,0 +1,11 @@
+# DEPSCOPE — M3 SBOM integration, Phase 3
+
+1. Reuse M3 Phase 2 Syft adapter and nested Go module graph, merge M1 Phase 3 on an isolated feature branch. Verify baseline and a fresh real orchestrator scan.
+2. Validate CycloneDX header and graph before existing artifact persistence. Verify private file mode, bounded size, and SHA-256 against the persisted document. This is a supported-subset check, not full CycloneDX JSON schema conformance.
+3. Analyze reported graph with unique edges and cycle-safe reachability. Preserve duplicate PURLs with distinct BOM refs. Root-specific direct and transitive-only counts reflect actual edges; missing/ambiguous roots remain unknown. No invented transitive edges. Phase 2 manifest enrichment provides explicit direct requirements only.
+4. Verify local authorized SBOM endpoint, no/wrong token rejection, scan attribution and equality of unique nonempty PURL sets from artifact and API. Distinct raw entries can correspond to a normalized DB inventory. No claim of cross-tenant production authorization or full schema parity.
+5. Generate a private escaped offline HTML inventory and relationships viewer, run regression/vet, publish feature branch only after local live checks. This is not an M8 frontend change or browser end-to-end test.
+
+Commands: `bash run.sh prepare`, `bash run.sh serve` (with existing local DB settings), in another terminal `DEPSCOPE_M3_CONFIRM_LOCAL=yes DEPSCOPE_VERIFY_PROJECT=<local-demo-project> bash run.sh verify`, then `bash run.sh publish`. Set `DEPSCOPE_M3_REF` if the recorded Phase 2 commit 0f5e73f is unavailable; set `DEPSCOPE_M1_REF` if the local backup ref differs. All four scanners must succeed for the fresh scan. The local demo token is read from the existing private file. Use only a local test database and trusted staged workspace. No tokens, SBOM files or HTML reports are committed. Verify source server provenance manually; the fingerprint checks files, not the process. No force push, automatic merge to main, or production deployment.
+
+Status: prepared source; standalone checks run independently; actual repository regression, live Syft and API verification, and remote push must be demonstrated on the operator's machine.

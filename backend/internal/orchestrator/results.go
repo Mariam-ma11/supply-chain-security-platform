@@ -8,7 +8,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"scanova/backend/internal/m2reconcile"
+	"scanova/backend/internal/maliciouspackage"
 	"scanova/backend/internal/vulnerabilityprocessing"
+	"sort"
 	"strings"
 
 	"gorm.io/gorm"
@@ -23,6 +26,9 @@ func (p *PostgresStore) saveResult(tx *gorm.DB, task models.ScanTask, r scannerc
 	if len(r.Findings) > 10000 || len(r.Components) > 30000 {
 		return fmt.Errorf("scanner result exceeds configured record limits")
 	}
+	// M1_PERSISTENCE_FIX_V1: deterministic ordering and batch writes reduce
+	// unique-PURL contention and DB round trips for large SBOM inventories.
+	components := make([]models.Component, 0, len(r.Components))
 	for _, component := range r.Components {
 		eco := strings.TrimSpace(component.Ecosystem)
 		var ecosystem *string
@@ -34,11 +40,25 @@ func (p *PostgresStore) saveResult(tx *gorm.DB, task models.ScanTask, r scannerc
 			v := component.PURL
 			purl = &v
 		}
-		entry := models.Component{ScanID: task.ScanID, Name: component.Name, Version: component.Version, Ecosystem: ecosystem, PURL: purl}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&entry).Error; err != nil {
+		components = append(components, models.Component{ScanID: task.ScanID,
+			Name: component.Name, Version: component.Version, Ecosystem: ecosystem, PURL: purl})
+	}
+	sort.Slice(components, func(i, j int) bool {
+		key := func(c models.Component) string {
+			if c.PURL != nil {
+				return *c.PURL
+			}
+			return c.Name + "@" + c.Version
+		}
+		return key(components[i]) < key(components[j])
+	})
+	if len(components) > 0 {
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
+			CreateInBatches(&components, 200).Error; err != nil {
 			return err
 		}
 	}
+	findings := make([]models.Finding, 0, len(r.Findings))
 	for _, item := range r.Findings {
 		// ID and context are turned into a deterministic fingerprint. This
 		// prevents duplicates without trusting external IDs as database keys.
@@ -69,12 +89,24 @@ func (p *PostgresStore) saveResult(tx *gorm.DB, task models.ScanTask, r scannerc
 			Fingerprint: &fp, Title: title, Category: category, Severity: string(item.Severity),
 			PackageName: pkg, InstalledVersion: installed, FixedVersion: fixed, VulnerabilityID: vuln,
 			FilePath: path, LineNumber: line, EvidenceRedacted: evidence}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&finding).Error; err != nil {
+		findings = append(findings, finding)
+	}
+	if len(findings) > 0 {
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).
+			CreateInBatches(&findings, 200).Error; err != nil {
 			return err
 		}
 	}
 
 	if len(r.DependencyAnalysis) > 0 {
+		identities := make([]m2reconcile.Finding, 0, len(r.Findings))
+		for _, item := range r.Findings {
+			identities = append(identities, m2reconcile.Finding{ID: item.ID, Advisory: item.VulnerabilityID, Name: item.PackageName, Version: item.InstalledVersion, Severity: string(item.Severity)})
+		}
+		if err := m2reconcile.ValidateFindings(identities); err != nil {
+			return err
+		}
+
 		if r.ScannerType != scannercontract.Dependency || len(r.DependencyAnalysis) > 4<<20 {
 			return fmt.Errorf("invalid dependency report size or type")
 		}
@@ -117,6 +149,10 @@ func (p *PostgresStore) saveResult(tx *gorm.DB, task models.ScanTask, r scannerc
 			RelativePath: rel, SHA256: &digest}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&document).Error; err != nil {
 			return err
+		}
+
+		if err := maliciouspackage.AutoAssessSBOM(tx, task.ScanID); err != nil {
+			return fmt.Errorf("M6 package review failed: %w", err)
 		}
 	}
 	return nil
