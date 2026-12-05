@@ -77,6 +77,7 @@ func NewWithScanners(cfg config.Config, logger *slog.Logger, dbCheck func(contex
 		protected.GET("/scans/:scan_id/tasks", h.ListScanTasks)
 		protected.GET("/scans/:scan_id/findings", h.ListFindings)
 		protected.GET("/scans/:scan_id/package-risks", h.ListPackageRisks)
+		protected.GET("/scans/:scan_id/unified-risk", h.UnifiedRisk)
 		protected.GET("/scans/:scan_id/dependency-analysis", h.GetDependencyAnalysis)
 		protected.GET("/scans/:scan_id/sbom", h.ListSBOM)
 		protected.GET("/scans/:scan_id/risk-summary", h.GetRisk)

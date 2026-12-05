@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"scanova/backend/internal/m2reconcile"
+	"scanova/backend/internal/maliciouspackage"
 	"scanova/backend/internal/vulnerabilityprocessing"
 	"sort"
 	"strings"
@@ -148,6 +149,10 @@ func (p *PostgresStore) saveResult(tx *gorm.DB, task models.ScanTask, r scannerc
 			RelativePath: rel, SHA256: &digest}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&document).Error; err != nil {
 			return err
+		}
+
+		if err := maliciouspackage.AutoAssessSBOM(tx, task.ScanID); err != nil {
+			return fmt.Errorf("M6 package review failed: %w", err)
 		}
 	}
 	return nil
