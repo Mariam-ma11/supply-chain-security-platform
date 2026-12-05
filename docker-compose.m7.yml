@@ -19,6 +19,7 @@ services:
       M7_SERVICE_TOKEN: ${M7_SERVICE_TOKEN:?Set service API token}
       M7_WEBHOOK_SECRET: ${M7_WEBHOOK_SECRET:?Set webhook HMAC secret}
       M7_DELIVERY_STATE_DIR: /var/lib/depscope-m7
+      M7_SCAN_MODE: create_only
       M7_LISTEN_ADDR: ':8091'
     volumes:
       - m7-deliveries:/var/lib/depscope-m7

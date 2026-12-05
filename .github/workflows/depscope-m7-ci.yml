@@ -23,9 +23,22 @@ jobs:
           cache-dependency-path: backend/go.sum
       - name: Go tests
         run: go test ./... -count=1
+      - name: M7 webhook race tests
+        run: go test -race ./internal/githubintegration -count=1
       - name: Static analysis
         run: go vet ./...
       - name: Build M7 webhook service
         run: go build -trimpath -o /tmp/depscope-m7-webhook ./cmd/m7-webhook-server
       - name: Build main API
         run: go build -trimpath -o /tmp/depscope-api ./cmd/api
+      - name: Build integrated backend tools
+        run: go build ./...
+  docker:
+    name: Build and smoke-test webhook container
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Docker and Compose smoke test
+        run: bash backend/scripts/m7_phase3_docker_smoke.sh
