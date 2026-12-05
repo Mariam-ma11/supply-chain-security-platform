@@ -67,6 +67,11 @@ func (r Result) Validate() error {
 			return errors.New("invalid finding line number")
 		}
 	}
+	if r.ScannerType == Secret {
+		if err := validateSecretResult(r); err != nil {
+			return err
+		}
+	}
 	for _, c := range r.Components {
 		if strings.TrimSpace(c.Name) == "" || strings.TrimSpace(c.Version) == "" {
 			return errors.New("invalid component")

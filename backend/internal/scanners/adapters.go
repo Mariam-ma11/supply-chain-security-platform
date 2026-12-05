@@ -135,7 +135,7 @@ func (s *CLI) Run(ctx context.Context, req scannercontract.Request) (scannercont
 		}
 		result.Components, result.SBOM, err = parseAndSaveSBOM(raw, s.cfg.ArtifactsDir, req.ScanID)
 	case scannercontract.Secret:
-		// Gitleaks writes raw secrets to its report. Protect it in a private
+		// Gitleaks reports may contain sensitive metadata. Protect them in a private
 		// temporary directory and delete before this method returns.
 		private, makeErr := os.MkdirTemp("", "depscope-gitleaks-")
 		if makeErr != nil {
@@ -146,17 +146,15 @@ func (s *CLI) Run(ctx context.Context, req scannercontract.Request) (scannercont
 			return result, err
 		}
 		report := filepath.Join(private, "report.json")
-		_, runErr := s.cfg.Runner.Run(ctx, "gitleaks", "dir", req.WorkspacePath, "--report-format", "json", "--report-path", report, "--exit-code", "0", "--no-banner")
+		_, runErr := s.cfg.Runner.Run(ctx, "gitleaks", "dir", req.WorkspacePath, "--report-format", "json", "--report-path", report, "--exit-code", "0", "--no-banner", "--redact=100")
 		if runErr != nil {
 			return result, errors.New("Gitleaks execution failed")
 		}
 		raw, readErr := readSmall(report)
-		if errors.Is(readErr, os.ErrNotExist) {
-			raw = []byte("[]")
-		} else if readErr != nil {
+		if readErr != nil {
 			return result, errors.New("Gitleaks report unreadable")
 		}
-		result.Findings, err = parseGitleaks(raw)
+		result.Findings, err = parseGitleaksWorkspace(raw, req.WorkspacePath)
 	case scannercontract.Container:
 		if s.cfg.ContainerImage == "" {
 			return result, errors.New("container image not configured; set DEPSCOPE_CONTAINER_IMAGE")
