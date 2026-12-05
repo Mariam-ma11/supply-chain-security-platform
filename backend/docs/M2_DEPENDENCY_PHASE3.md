@@ -1,0 +1,11 @@
+# M2 — Dependency security, Phase 3
+
+- T01: reuse the existing OSV integration and normalized dependency analysis, with M1 orchestration/risk and M3 Phase 3 as prerequisites. Enable `DEPSCOPE_M2_INTEGRATION_ENABLED=true` in the local backend. Do not execute scanned source.
+- T02: correlate findings with the same scan's SBOM using exact PURL when present, otherwise unique name/version candidates (Go v-prefix equivalence only for Go PURLs). No guessed ecosystem, no link if ambiguous, no invented dependency relationships. This is read-time/offline reconciliation, not a persistent foreign-key migration.
+- T03: add identity validation to the structured dependency-analysis transaction, preserving existing normalization and deduplication. Reject duplicate IDs, missing advisory/package/version, invalid severity. Existing risk engine unchanged. Live verification checks unique persisted fingerprints and all severity counts against the risk summary; alias equivalence is not proven by fingerprint uniqueness.
+- T04: check local token guards, fresh real scan with all four tasks, same-scan SBOM and paginated findings, and read-only SQL count of the structured dependency report against API dependency findings. This is a count check, not byte-for-byte equivalence. Use the existing local PostgreSQL URL (loopback only). No production authentication claims.
+- T05: private escaped HTML report (not M8 frontend), unit tests, full regression and go vet, then explicit publish to isolated branch after successful local verification. No automatic main merge.
+
+Run `bash run.sh prepare`, launch the backend from the new worktree (`bash run.sh serve` with local DATABASE_URL and DEPSCOPE_DEV_USER_ID exported), then run `bash run.sh verify` with `DATABASE_URL`, `DEPSCOPE_VERIFY_PROJECT`, `DEPSCOPE_VERIFY_API=http://127.0.0.1:8089` and `DEPSCOPE_M2_CONFIRM_LOCAL=yes`. Use a trusted operator-staged vulnerable demo checkout. Stop other demo backends sharing the same database before running the new server to avoid worker competition. Verify must succeed before `bash run.sh publish`.
+
+The full project, live scanner, PostgreSQL driver and browser integration must be tested in the actual repository/environment. No invented vulnerability counts.

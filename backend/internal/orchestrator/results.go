@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"scanova/backend/internal/m2reconcile"
 	"scanova/backend/internal/vulnerabilityprocessing"
 	"sort"
 	"strings"
@@ -97,6 +98,14 @@ func (p *PostgresStore) saveResult(tx *gorm.DB, task models.ScanTask, r scannerc
 	}
 
 	if len(r.DependencyAnalysis) > 0 {
+		identities := make([]m2reconcile.Finding, 0, len(r.Findings))
+		for _, item := range r.Findings {
+			identities = append(identities, m2reconcile.Finding{ID: item.ID, Advisory: item.VulnerabilityID, Name: item.PackageName, Version: item.InstalledVersion, Severity: string(item.Severity)})
+		}
+		if err := m2reconcile.ValidateFindings(identities); err != nil {
+			return err
+		}
+
 		if r.ScannerType != scannercontract.Dependency || len(r.DependencyAnalysis) > 4<<20 {
 			return fmt.Errorf("invalid dependency report size or type")
 		}
