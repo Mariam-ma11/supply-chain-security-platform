@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"scanova/backend/internal/m3sbomcheck"
 	"strings"
 
 	"scanova/backend/pkg/scannercontract"
@@ -131,6 +132,9 @@ func (s *CLI) Run(ctx context.Context, req scannercontract.Request) (scannercont
 		}
 		raw, err = addWorkspaceGoModDependencyGraph(raw, req.WorkspacePath)
 		if err != nil {
+			return result, err
+		}
+		if _, _, err := sbomcheck.Inspect(raw, ""); err != nil {
 			return result, err
 		}
 		result.Components, result.SBOM, err = parseAndSaveSBOM(raw, s.cfg.ArtifactsDir, req.ScanID)
