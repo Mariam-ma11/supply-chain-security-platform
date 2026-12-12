@@ -125,7 +125,15 @@ func writeRealRecord(path string, r realDeliveryRecord) error {
 func (s *RealScanSink) post(ctx context.Context, path string, e VerifiedWebhookEvent, out any) error {
 	var body io.Reader
 	if !strings.HasSuffix(path, "/execute-real") {
-		body = bytes.NewBufferString("{}")
+		// Persist the verified immutable commit on the scan record. The workspace
+		// verifier below ensures the configured trusted checkout is that commit.
+		payload, marshalErr := json.Marshal(struct {
+			CommitSHA string `json:"commit_sha"`
+		}{CommitSHA: strings.ToLower(e.CommitSHA)})
+		if marshalErr != nil {
+			return ErrScanTriggerUnavailable
+		}
+		body = bytes.NewReader(payload)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.base.baseURL+path, body)
 	if err != nil {
