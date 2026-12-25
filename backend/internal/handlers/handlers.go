@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,8 +59,8 @@ func readJSON(c *gin.Context, dst any, allowEmpty bool) error {
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64*1024)
 	decoder := json.NewDecoder(c.Request.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil {
+	var raw json.RawMessage
+	if err := decoder.Decode(&raw); err != nil {
 		if allowEmpty && errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -68,6 +69,17 @@ func readJSON(c *gin.Context, dst any, allowEmpty bool) error {
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return fmt.Errorf("body must contain exactly one JSON object")
+	}
+	// The JSON decoder accepts null into a non-pointer struct without error.
+	// Require an object explicitly, even when an entirely empty body is allowed.
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || raw[0] != '{' {
+		return fmt.Errorf("body must contain a valid JSON object under 64 KiB")
+	}
+	objectDecoder := json.NewDecoder(bytes.NewReader(raw))
+	objectDecoder.DisallowUnknownFields()
+	if err := objectDecoder.Decode(dst); err != nil {
+		return fmt.Errorf("body must contain a valid JSON object under 64 KiB")
 	}
 	return nil
 }
